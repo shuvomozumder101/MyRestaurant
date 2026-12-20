@@ -289,27 +289,31 @@ public class OrdersController(AppDbContext db) : ControllerBase
 
     private async Task SyncTableAvailabilityAsync(int tableNumber, OrderStatus updatedStatus)
     {
-        if (updatedStatus is not (OrderStatus.Completed or OrderStatus.Cancelled))
-            return;
-
-        var hasOtherActiveCustomer = await db.CustomerOrders.AnyAsync(o =>
+        var hasActiveCustomer = await db.CustomerOrders.AnyAsync(o =>
             o.TableNumber == tableNumber &&
             o.Status != "Completed" &&
             o.Status != "Cancelled");
 
-        var hasOtherActivePos = await db.Orders.AnyAsync(o =>
+        var hasActivePos = await db.Orders.AnyAsync(o =>
             o.TableNumber == tableNumber &&
             o.Status != OrderStatus.Completed &&
             o.Status != OrderStatus.Cancelled);
 
         var table = await db.Tables.FirstOrDefaultAsync(t => t.TableNumber == tableNumber);
-        if (table is not null)
+        if (table is null) return;
+
+        if (updatedStatus is OrderStatus.Completed or OrderStatus.Cancelled)
         {
-            table.Status = (!hasOtherActiveCustomer && !hasOtherActivePos)
+            table.Status = (!hasActiveCustomer && !hasActivePos)
                 ? TableStatus.Free
                 : TableStatus.Occupied;
         }
+        else
+        {
+            table.Status = TableStatus.Occupied;
+        }
     }
+
 
     private static string NormalizeAdminStatus(string status) =>
         status switch

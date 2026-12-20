@@ -226,7 +226,7 @@ public class CheckoutController(AppDbContext db, IConfiguration config, IWebHost
     [HttpGet("api/tables/{tableNumber:int}/status")]
     public async Task<IActionResult> GetTableStatus(int tableNumber)
     {
-        var activeOrder = await db.CustomerOrders.AsNoTracking()
+        var activeCustomerOrder = await db.CustomerOrders.AsNoTracking()
             .Where(o => o.TableNumber == tableNumber
                 && o.Status != "Completed"
                 && o.Status != "Cancelled")
@@ -234,19 +234,31 @@ public class CheckoutController(AppDbContext db, IConfiguration config, IWebHost
             .Select(o => new { o.OrderNumber, o.Status, o.PaymentStatus, o.CreatedAt })
             .FirstOrDefaultAsync();
 
-        var hasActivePos = await db.Orders.AsNoTracking()
+        var hasActivePosOrder = await db.Orders.AsNoTracking()
             .AnyAsync(o => o.TableNumber == tableNumber
                 && o.Status != OrderStatus.Completed
                 && o.Status != OrderStatus.Cancelled);
 
-        var isBooked = activeOrder is not null || hasActivePos;
+        var isBooked = activeCustomerOrder is not null || hasActivePosOrder;
+
+        // Self-heal stale Occupied flag when no active order remains
+        var table = await db.Tables.FirstOrDefaultAsync(t => t.TableNumber == tableNumber);
+        if (table is not null)
+        {
+            var desiredStatus = isBooked ? TableStatus.Occupied : TableStatus.Free;
+            if (table.Status != desiredStatus)
+            {
+                table.Status = desiredStatus;
+                await db.SaveChangesAsync();
+            }
+        }
 
         return Ok(new
         {
             tableNumber,
             isBooked,
             status = isBooked ? "Booked" : "Available",
-            activeOrder
+            activeOrder = activeCustomerOrder
         });
     }
 
