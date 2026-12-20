@@ -1,0 +1,226 @@
+import { API_BASE } from "./media";
+
+export type PaymentMethodId = "Cash" | "BKash" | "Nagad" | "Rocket" | "Card";
+
+export const PAYMENT_METHODS: {
+  id: PaymentMethodId;
+  label: string;
+  hint: string;
+  group: "cash" | "mobile" | "card";
+  badge: string;
+  color: string;
+}[] = [
+  { id: "Cash", label: "Cash", hint: "Pay at your table", group: "cash", badge: "৳", color: "#16a34a" },
+  { id: "BKash", label: "bKash", hint: "Mobile banking", group: "mobile", badge: "bK", color: "#e2136e" },
+  { id: "Nagad", label: "Nagad", hint: "Mobile banking", group: "mobile", badge: "Na", color: "#f26522" },
+  { id: "Rocket", label: "Rocket", hint: "Mobile banking", group: "mobile", badge: "Ro", color: "#8c3494" },
+  { id: "Card", label: "Bank card", hint: "Visa, Mastercard and more", group: "card", badge: "💳", color: "#2563eb" },
+];
+
+export type CheckoutConfig = {
+  taxPercent: number;
+  serviceChargePercent: number;
+  paymentMethods: string[];
+  estimatedMinutesMin: number;
+  estimatedMinutesMax: number;
+};
+
+export type CouponCheck = {
+  valid: boolean;
+  code?: string;
+  discountAmount?: number;
+  message: string;
+};
+
+export type OrderItemView = {
+  name: string;
+  quantity: number;
+  unitPrice: number;
+  lineTotal: number;
+  options: string | null;
+  note: string | null;
+};
+
+export type OrderView = {
+  orderNumber: string;
+  tableNumber: number;
+  customerName: string;
+  status: string;
+  paymentMethod: string;
+  paymentStatus: string;
+  subtotal: number;
+  discountAmount: number;
+  serviceChargeAmount: number;
+  taxAmount: number;
+  total: number;
+  couponCode: string | null;
+  createdAt: string;
+  requiresPayment: boolean;
+  estimatedMinutesMin: number;
+  estimatedMinutesMax: number;
+  items: OrderItemView[];
+};
+
+export type CreateOrderPayload = {
+  tableNumber: number;
+  customerName: string;
+  customerPhone: string;
+  paymentMethod: PaymentMethodId;
+  couponCode?: string;
+  items: {
+    foodItemId: number;
+    quantity: number;
+    note?: string;
+    selections: { group: string; labels: string[] }[];
+  }[];
+};
+
+export type TableActiveOrder = {
+  orderNumber: string;
+  status: string;
+  paymentStatus: string;
+  createdAt: string;
+};
+
+export type TableLiveStatus = {
+  tableNumber: number;
+  isBooked: boolean;
+  status: "Booked" | "Available";
+  activeOrder: TableActiveOrder | null;
+};
+
+export const cleanPhone = (phone: string) => phone.replace(/[\s\-()]/g, "");
+
+async function request<T>(
+  path: string,
+  init?: RequestInit & { timeoutMs?: number }
+): Promise<T> {
+  const base = API_BASE.replace(/\/+$/, "");
+  const timeoutMs = init?.timeoutMs ?? 15000;
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  let res: Response;
+  try {
+    const { timeoutMs: _ignored, ...fetchInit } = init ?? {};
+    res = await fetch(`${base}${path}`, {
+      ...fetchInit,
+      signal: controller.signal,
+      cache: "no-store",
+      headers: { "Content-Type": "application/json", ...(fetchInit.headers || {}) },
+    });
+  } catch {
+    throw new Error(
+      timedOut
+        ? "The server took too long to respond. Please try again."
+        : "Cannot reach the server. Please check your internet and try again."
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    const message =
+      data?.message || data?.title || data?.error || `Something went wrong (${res.status})`;
+    throw new Error(String(message));
+  }
+  return data as T;
+}
+
+export const getCheckoutConfig = () => request<CheckoutConfig>("/api/checkout/config");
+
+export const validateCoupon = (code: string, subtotal: number) =>
+  request<CouponCheck>("/api/coupons/validate", {
+    method: "POST",
+    body: JSON.stringify({ code, subtotal }),
+  });
+
+export const createOrder = (payload: CreateOrderPayload) =>
+  request<OrderView>("/api/orders", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+
+export const getOrder = (orderNumber: string, phone: string) =>
+  request<OrderView>(
+    `/api/orders/${encodeURIComponent(orderNumber)}?phone=${encodeURIComponent(cleanPhone(phone))}`
+  );
+
+export const demoPay = (orderNumber: string, phone: string, success: boolean) =>
+  request<OrderView>(
+    `/api/payments/demo/${encodeURIComponent(orderNumber)}?phone=${encodeURIComponent(cleanPhone(phone))}`,
+    { method: "POST", body: JSON.stringify({ success }) }
+  );
+
+export const getTableStatus = (tableNumber: number) =>
+  request<TableLiveStatus>(`/api/tables/${tableNumber}/status`);
+
+// The phone number is the key to open an order, so it is kept on this phone
+export function saveOrderPhone(orderNumber: string, phone: string) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(`mr_order_${orderNumber}`, cleanPhone(phone));
+  } catch {
+    /* storage can be blocked */
+  }
+}
+
+export function getOrderPhone(orderNumber: string): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.localStorage.getItem(`mr_order_${orderNumber}`);
+  } catch {
+    return null;
+  }
+}
+
+export function saveCustomer(name: string, phone: string) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem("mr_customer", JSON.stringify({ name, phone }));
+  } catch {
+    /* storage can be blocked */
+  }
+}
+
+export function readCustomer(): { name: string; phone: string } | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem("mr_customer");
+    return raw ? (JSON.parse(raw) as { name: string; phone: string }) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveActiveTableOrder(tableNumber: number, orderNumber: string) {
+  if (typeof window === "undefined" || tableNumber <= 0) return;
+  try {
+    window.localStorage.setItem(`mr_table_order_${tableNumber}`, orderNumber);
+  } catch {
+    /* storage can be blocked */
+  }
+}
+
+export function getActiveTableOrder(tableNumber: number): string | null {
+  if (typeof window === "undefined" || tableNumber <= 0) return null;
+  try {
+    return window.localStorage.getItem(`mr_table_order_${tableNumber}`);
+  } catch {
+    return null;
+  }
+}
+
+export function clearActiveTableOrder(tableNumber: number) {
+  if (typeof window === "undefined" || tableNumber <= 0) return;
+  try {
+    window.localStorage.removeItem(`mr_table_order_${tableNumber}`);
+  } catch {
+    /* storage can be blocked */
+  }
+}
