@@ -5,7 +5,6 @@ import Link from "next/link";
 import { routes } from "@/lib/routes";
 import {
   clearActiveTableOrder,
-  getActiveTableOrder,
   getTableStatus,
   type TableLiveStatus,
 } from "@/lib/checkout";
@@ -37,7 +36,6 @@ export function TableBookingBanner({
   pollMs = 8000,
 }: TableBookingBannerProps) {
   const [live, setLive] = useState<TableLiveStatus | null>(null);
-  const [cachedOrderNumber, setCachedOrderNumber] = useState<string | null>(null);
 
   const loadStatus = useCallback(async () => {
     if (tableNumber <= 0) return;
@@ -47,9 +45,6 @@ export function TableBookingBanner({
 
       if (!data.isBooked) {
         clearActiveTableOrder(tableNumber);
-        setCachedOrderNumber(null);
-      } else if (data.activeOrder?.orderNumber) {
-        setCachedOrderNumber(data.activeOrder.orderNumber);
       }
     } catch {
       // Keep last known state on transient network errors
@@ -58,7 +53,6 @@ export function TableBookingBanner({
 
   useEffect(() => {
     if (tableNumber <= 0) return;
-    setCachedOrderNumber(getActiveTableOrder(tableNumber));
     void loadStatus();
 
     if (pollMs <= 0) return;
@@ -71,7 +65,7 @@ export function TableBookingBanner({
 
   if (tableNumber <= 0 || !live) return null;
 
-  const orderNumber = live.activeOrder?.orderNumber ?? cachedOrderNumber;
+  const orderNumber = live.activeOrder?.orderNumber ?? null;
   const status = live.activeOrder?.status;
 
   if (!live.isBooked) {
