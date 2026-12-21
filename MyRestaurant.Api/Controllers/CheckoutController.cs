@@ -10,6 +10,15 @@ namespace MyRestaurant.Api.Controllers;
 [ApiController]
 public class CheckoutController(AppDbContext db, IConfiguration config, IWebHostEnvironment env) : ControllerBase
 {
+    private static readonly string[] DefaultPosBanks =
+    [
+        "City Bank",
+        "BRAC Bank",
+        "Dutch-Bangla Bank",
+        "EBL",
+        "Islami Bank"
+    ];
+
     // ---------- request / response shapes ----------
     public record SelectionInput(string Group, List<string>? Labels);
 
@@ -21,7 +30,8 @@ public class CheckoutController(AppDbContext db, IConfiguration config, IWebHost
         string CustomerPhone,
         string PaymentMethod,
         string? CouponCode,
-        List<OrderItemInput>? Items);
+        List<OrderItemInput>? Items,
+        string? PosBank = null);
 
     public record CouponCheckInput(string? Code, decimal Subtotal);
 
@@ -30,24 +40,9 @@ public class CheckoutController(AppDbContext db, IConfiguration config, IWebHost
     public record OrderItemView(
         string Name, int Quantity, decimal UnitPrice, decimal LineTotal, string? Options, string? Note);
 
-    public record OrderView(
-        string OrderNumber,
-        int TableNumber,
-        string CustomerName,
-        string Status,
-        string PaymentMethod,
-        string PaymentStatus,
-        decimal Subtotal,
-        decimal DiscountAmount,
-        decimal ServiceChargeAmount,
-        decimal TaxAmount,
-        decimal Total,
-        string? CouponCode,
-        DateTime CreatedAt,
-        bool RequiresPayment,
-        int EstimatedMinutesMin,
-        int EstimatedMinutesMax,
-        List<OrderItemView> Items);
+    public record OrderView(string OrderNumber, int TableNumber, string CustomerName, string Status, string PaymentMethod,
+        string PaymentStatus, decimal Subtotal, decimal DiscountAmount, decimal ServiceChargeAmount, decimal TaxAmount, decimal Total, string? CouponCode,
+        DateTime CreatedAt, bool RequiresPayment, int EstimatedMinutesMin, int EstimatedMinutesMax, List<OrderItemView> Items);
 
     // Tax and service charge come from appsettings.json ("Billing" section)
     private decimal TaxPercent => config.GetValue<decimal>("Billing:TaxPercent");
@@ -61,16 +56,44 @@ public class CheckoutController(AppDbContext db, IConfiguration config, IWebHost
     private static decimal Round(decimal value) =>
         Math.Round(value, 2, MidpointRounding.AwayFromZero);
 
+    private static bool IsPosPayment(string? paymentMethod) =>
+        !string.IsNullOrWhiteSpace(paymentMethod) &&
+        (string.Equals(paymentMethod, "PosCard", StringComparison.OrdinalIgnoreCase) ||
+         paymentMethod.StartsWith("POS", StringComparison.OrdinalIgnoreCase));
+
+    private async Task<List<string>> GetPosBanksAsync()
+    {
+        var settings = await db.Settings.AsNoTracking().FirstOrDefaultAsync();
+        if (settings is null || string.IsNullOrWhiteSpace(settings.PosBanksCsv))
+            return [.. DefaultPosBanks];
+
+        var parsed = settings.PosBanksCsv
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        return parsed.Count > 0 ? parsed : [.. DefaultPosBanks];
+    }
+
     // ---------- GET /api/checkout/config ----------
     [HttpGet("api/checkout/config")]
-    public IActionResult GetConfig() => Ok(new
+    public async Task<IActionResult> GetConfig()
     {
-        taxPercent = TaxPercent,
-        serviceChargePercent = ServicePercent,
-        paymentMethods = PaymentMethods.All,
-        estimatedMinutesMin = 10,
-        estimatedMinutesMax = 30
-    });
+        var posBanks = await GetPosBanksAsync();
+        var methods = PaymentMethods.All.ToList();
+        if (!methods.Contains("PosCard", StringComparer.OrdinalIgnoreCase))
+            methods.Insert(Math.Min(1, methods.Count), "PosCard");
+
+        return Ok(new
+        {
+            taxPercent = TaxPercent,
+            serviceChargePercent = ServicePercent,
+            paymentMethods = methods,
+            posBanks,
+            estimatedMinutesMin = 10,
+            estimatedMinutesMax = 30
+        });
+    }
 
     // ---------- POST /api/coupons/validate ----------
     [HttpPost("api/coupons/validate")]
@@ -109,9 +132,25 @@ public class CheckoutController(AppDbContext db, IConfiguration config, IWebHost
         if (!Regex.IsMatch(phone, @"^\+?\d{10,15}$"))
             return Bad("Please enter a valid phone number.");
 
-        var method = PaymentMethods.Normalize(input.PaymentMethod);
-        if (method is null)
-            return Bad("Please choose a payment method.");
+        var isPosInput = IsPosPayment(input.PaymentMethod);
+        string? method;
+
+        if (isPosInput)
+        {
+            var bank = (input.PosBank ?? "").Trim();
+            if (bank.Length == 0)
+                return Bad("Please select your bank for POS machine payment.");
+            if (bank.Length > 40)
+                bank = bank[..40];
+
+            method = $"POS ({bank})";
+        }
+        else
+        {
+            method = PaymentMethods.Normalize(input.PaymentMethod);
+            if (method is null)
+                return Bad("Please choose a payment method.");
+        }
 
         if (input.Items is null || input.Items.Count == 0 || input.Items.Count > 50)
             return Bad("Your order is empty.");
@@ -179,9 +218,9 @@ public class CheckoutController(AppDbContext db, IConfiguration config, IWebHost
             orderNumber = $"MR-{DateTime.UtcNow:yyMMdd}-{Random.Shared.Next(1000, 10000)}";
         } while (await db.CustomerOrders.AnyAsync(o => o.OrderNumber == orderNumber));
 
-        // Cash: the order is confirmed and the staff collects the money at the table.
-        // Online methods: the order waits for payment confirmation.
-        var isCash = method == PaymentMethods.Cash;
+        // Cash & POS at table: order goes straight to the kitchen, staff collects at the table.
+        // Online methods: order waits for payment confirmation.
+        var isPayAtTable = method == PaymentMethods.Cash || IsPosPayment(method);
 
         var order = new CustomerOrder
         {
@@ -189,7 +228,7 @@ public class CheckoutController(AppDbContext db, IConfiguration config, IWebHost
             TableNumber = input.TableNumber,
             CustomerName = name,
             CustomerPhone = phone,
-            Status = isCash ? OrderStatuses.Confirmed : OrderStatuses.PendingPayment,
+            Status = isPayAtTable ? OrderStatuses.Confirmed : OrderStatuses.PendingPayment,
             PaymentMethod = method,
             PaymentStatus = PaymentStatuses.Pending,
             Subtotal = Round(subtotal),
@@ -272,8 +311,8 @@ public class CheckoutController(AppDbContext db, IConfiguration config, IWebHost
         var order = await FindOrder(orderNumber, phone, track: true);
         if (order is null)
             return NotFound(new { message = "Order not found." });
-        if (order.PaymentMethod == PaymentMethods.Cash)
-            return Bad("This order is paid in cash.");
+        if (order.PaymentMethod == PaymentMethods.Cash || IsPosPayment(order.PaymentMethod))
+            return Bad("This order is paid at the table.");
         if (order.PaymentStatus == PaymentStatuses.Paid)
             return Ok(ToView(order));
         if (order.Status == OrderStatuses.Cancelled)
@@ -366,7 +405,9 @@ public class CheckoutController(AppDbContext db, IConfiguration config, IWebHost
         o.Total,
         o.CouponCode,
         o.CreatedAt,
-        o.PaymentMethod != PaymentMethods.Cash && o.PaymentStatus != PaymentStatuses.Paid
+        o.PaymentMethod != PaymentMethods.Cash
+            && !IsPosPayment(o.PaymentMethod)
+            && o.PaymentStatus != PaymentStatuses.Paid
             && o.Status != OrderStatuses.Cancelled,
         10,
         30,

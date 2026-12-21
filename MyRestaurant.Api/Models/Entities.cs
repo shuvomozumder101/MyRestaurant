@@ -162,5 +162,6 @@ public class RestaurantSettings
     public decimal TaxPercent { get; set; } = 5m;
     public bool ServiceChargeEnabled { get; set; } = true;
     public decimal ServiceChargePercent { get; set; } = 5m;
-    public int DefaultPrepMinutes { get; set; } = 20;
+    public int DefaultPrepMinutes { get; set; } = 20;    
+    public string PosBanksCsv { get; set; } = "City Bank,BRAC Bank,Dutch-Bangla Bank,EBL,Islami Bank";
 }
