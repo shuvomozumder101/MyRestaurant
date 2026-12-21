@@ -61,20 +61,6 @@ public class CheckoutController(AppDbContext db, IConfiguration config, IWebHost
         (string.Equals(paymentMethod, "PosCard", StringComparison.OrdinalIgnoreCase) ||
          paymentMethod.StartsWith("POS", StringComparison.OrdinalIgnoreCase));
 
-    private async Task<List<string>> GetPosBanksAsync()
-    {
-        var settings = await db.Settings.AsNoTracking().FirstOrDefaultAsync();
-        if (settings is null || string.IsNullOrWhiteSpace(settings.PosBanksCsv))
-            return [.. DefaultPosBanks];
-
-        var parsed = settings.PosBanksCsv
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        return parsed.Count > 0 ? parsed : [.. DefaultPosBanks];
-    }
-
     // ---------- GET /api/checkout/config ----------
     [HttpGet("api/checkout/config")]
     public async Task<IActionResult> GetConfig()
@@ -93,6 +79,23 @@ public class CheckoutController(AppDbContext db, IConfiguration config, IWebHost
             estimatedMinutesMin = 10,
             estimatedMinutesMax = 30
         });
+    }
+
+    private async Task<List<string>> GetPosBanksAsync()
+    {
+        var settings = await db.Settings
+            .AsNoTracking()
+            .OrderByDescending(s => s.Id)
+            .FirstOrDefaultAsync();
+
+        var rawCsv = settings?.PosBanksCsv ?? string.Empty;
+
+        return rawCsv
+            .Split([',', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(b => b.Trim())
+            .Where(b => !string.IsNullOrWhiteSpace(b))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
     }
 
     // ---------- POST /api/coupons/validate ----------
@@ -262,15 +265,27 @@ public class CheckoutController(AppDbContext db, IConfiguration config, IWebHost
     }
 
     // ---------- GET /api/tables/{tableNumber}/status ----------
+    // ---------- GET /api/tables/{tableNumber}/status ----------
+    
     [HttpGet("api/tables/{tableNumber:int}/status")]
     public async Task<IActionResult> GetTableStatus(int tableNumber)
     {
+        var now = DateTime.UtcNow;
+
         var activeCustomerOrder = await db.CustomerOrders.AsNoTracking()
             .Where(o => o.TableNumber == tableNumber
                 && o.Status != "Completed"
                 && o.Status != "Cancelled")
             .OrderByDescending(o => o.CreatedAt)
-            .Select(o => new { o.OrderNumber, o.Status, o.PaymentStatus, o.CreatedAt })
+            .Select(o => new
+            {
+                o.OrderNumber,
+                o.Status,
+                o.PaymentStatus,
+                o.CreatedAt,
+                o.EstimatedPrepMinutes,
+                o.PrepStartedAt
+            })
             .FirstOrDefaultAsync();
 
         var hasActivePosOrder = await db.Orders.AsNoTracking()
@@ -292,12 +307,38 @@ public class CheckoutController(AppDbContext db, IConfiguration config, IWebHost
             }
         }
 
+        int? estimatedPrepMinutes = null;
+        if (activeCustomerOrder?.EstimatedPrepMinutes is int est)
+        {
+            if (activeCustomerOrder.PrepStartedAt is DateTime started)
+            {
+                var elapsed = (int)Math.Floor((now - started).TotalMinutes);
+                estimatedPrepMinutes = Math.Max(0, est - elapsed);
+            }
+            else
+            {
+                estimatedPrepMinutes = est;
+            }
+        }
+
+        var activeOrderPayload = activeCustomerOrder is null
+            ? null
+            : new
+            {
+                activeCustomerOrder.OrderNumber,
+                activeCustomerOrder.Status,
+                activeCustomerOrder.PaymentStatus,
+                activeCustomerOrder.CreatedAt,
+                estimatedPrepMinutes,
+                prepStartedAt = activeCustomerOrder.PrepStartedAt
+            };
+
         return Ok(new
         {
             tableNumber,
             isBooked,
             status = isBooked ? "Booked" : "Available",
-            activeOrder = activeCustomerOrder
+            activeOrder = activeOrderPayload
         });
     }
 

@@ -21,22 +21,26 @@ public class OrdersController(AppDbContext db) : ControllerBase
         bool IsAddon);
 
     public record AdminOrderDto(
-        int Id,
-        string Source, // "customer" | "pos"
-        string OrderNumber,
-        int TableNumber,
-        string CustomerName,
-        string CustomerPhone,
-        string Status,
-        string PaymentMethod,
-        string PaymentStatus,
-        decimal Subtotal,
-        decimal Discount,
-        decimal ServiceCharge,
-        decimal Tax,
-        decimal Total,
-        DateTime CreatedAt,
-        List<AdminOrderItemDto> Items);
+    int Id,
+    string Source, // "customer" | "pos"
+    string OrderNumber,
+    int TableNumber,
+    string CustomerName,
+    string CustomerPhone,
+    string Status,
+    string PaymentMethod,
+    string PaymentStatus,
+    decimal Subtotal,
+    decimal Discount,
+    decimal ServiceCharge,
+    decimal Tax,
+    decimal Total,
+    DateTime CreatedAt,
+    List<AdminOrderItemDto> Items,
+    int? EstimatedPrepMinutes = null,
+    DateTime? PrepStartedAt = null);
+
+    public record SetPrepTimeRequest(int Minutes);
 
     // ---------- POS endpoints ----------
     [HttpGet("api/pos/orders/{id:int}")]
@@ -194,7 +198,9 @@ public class OrdersController(AppDbContext db) : ControllerBase
                     : i.OptionsText.Split(" · ", StringSplitOptions.RemoveEmptyEntries).ToList(),
                 Note: i.Note ?? string.Empty,
                 IsAddon: false
-            )).ToList()
+            )).ToList(),
+            EstimatedPrepMinutes: o.EstimatedPrepMinutes,
+            PrepStartedAt: o.PrepStartedAt
         ));
 
         var mappedPos = posOrders.Select(o => new AdminOrderDto(
@@ -222,7 +228,9 @@ public class OrdersController(AppDbContext db) : ControllerBase
                 ChosenOptions: i.ChosenOptions ?? [],
                 Note: i.Note ?? string.Empty,
                 IsAddon: i.IsAddon
-            )).ToList()
+            )).ToList(),
+            EstimatedPrepMinutes: o.PrepMinutes,
+            PrepStartedAt: null
         ));
 
         var combined = mappedCustomer
@@ -248,6 +256,9 @@ public class OrdersController(AppDbContext db) : ControllerBase
             if (customerOrder is not null)
             {
                 customerOrder.Status = parsed.ToString();
+                if (parsed == OrderStatus.Preparing)
+                    customerOrder.PrepStartedAt ??= DateTime.UtcNow;
+
                 await SyncTableAvailabilityAsync(customerOrder.TableNumber, parsed);
                 await db.SaveChangesAsync();
                 return Ok(customerOrder);
@@ -287,6 +298,40 @@ public class OrdersController(AppDbContext db) : ControllerBase
         return Ok(posOrder);
     }
 
+    [HttpPatch("api/admin/orders/{id:int}/prep-time")]
+    [Authorize]
+    public async Task<IActionResult> SetPrepTime(int id, [FromBody] SetPrepTimeRequest req, [FromQuery] string? source = null)
+    {
+        var minutes = Math.Clamp(req.Minutes, 1, 240);
+
+        if (!string.Equals(source, "pos", StringComparison.OrdinalIgnoreCase))
+        {
+            var customerOrder = await db.CustomerOrders.FirstOrDefaultAsync(o => o.Id == id);
+            if (customerOrder is not null)
+            {
+                customerOrder.EstimatedPrepMinutes = minutes;
+                customerOrder.PrepStartedAt = DateTime.UtcNow;
+                if (customerOrder.Status == OrderStatuses.Confirmed)
+                    customerOrder.Status = OrderStatuses.Preparing;
+
+                await SyncTableAvailabilityAsync(customerOrder.TableNumber, OrderStatus.Preparing);
+                await db.SaveChangesAsync();
+                return Ok(new { id = customerOrder.Id, estimatedPrepMinutes = minutes, status = customerOrder.Status });
+            }
+        }
+
+        var posOrder = await db.Orders.FirstOrDefaultAsync(o => o.Id == id);
+        if (posOrder is null) return NotFound();
+
+        posOrder.PrepMinutes = minutes;
+        if (posOrder.Status == OrderStatus.Confirmed)
+            posOrder.Status = OrderStatus.Preparing;
+
+        await SyncTableAvailabilityAsync(posOrder.TableNumber, OrderStatus.Preparing);
+        await db.SaveChangesAsync();
+        return Ok(new { id = posOrder.Id, estimatedPrepMinutes = minutes, status = posOrder.Status.ToString() });
+    }
+
     private async Task SyncTableAvailabilityAsync(int tableNumber, OrderStatus updatedStatus)
     {
         var hasActiveCustomer = await db.CustomerOrders.AnyAsync(o =>
@@ -313,7 +358,6 @@ public class OrdersController(AppDbContext db) : ControllerBase
             table.Status = TableStatus.Occupied;
         }
     }
-
 
     private static string NormalizeAdminStatus(string status) =>
         status switch

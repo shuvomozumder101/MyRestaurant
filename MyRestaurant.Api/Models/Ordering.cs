@@ -60,6 +60,8 @@ public class CustomerOrder
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime? PaidAt { get; set; }
+    public int? EstimatedPrepMinutes { get; set; }
+    public DateTime? PrepStartedAt { get; set; }
 
     public List<CustomerOrderItem> Items { get; set; } = new();
 }

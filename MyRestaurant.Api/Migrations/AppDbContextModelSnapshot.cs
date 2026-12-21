@@ -142,6 +142,9 @@ namespace MyRestaurant.Api.Migrations
                     b.Property<decimal>("DiscountAmount")
                         .HasColumnType("numeric");
 
+                    b.Property<int?>("EstimatedPrepMinutes")
+                        .HasColumnType("integer");
+
                     b.Property<string>("OrderNumber")
                         .IsRequired()
                         .HasColumnType("text");
@@ -156,6 +159,9 @@ namespace MyRestaurant.Api.Migrations
                     b.Property<string>("PaymentStatus")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<DateTime?>("PrepStartedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<decimal>("ServiceChargeAmount")
                         .HasColumnType("numeric");
@@ -464,6 +470,10 @@ namespace MyRestaurant.Api.Migrations
 
                     b.Property<int>("DefaultPrepMinutes")
                         .HasColumnType("integer");
+
+                    b.Property<string>("PosBanksCsv")
+                        .IsRequired()
+                        .HasColumnType("text");
 
                     b.Property<bool>("ServiceChargeEnabled")
                         .HasColumnType("boolean");
