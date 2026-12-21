@@ -290,6 +290,9 @@ namespace MyRestaurant.Api.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<decimal?>("DiscountPrice")
+                        .HasColumnType("numeric");
+
                     b.Property<string>("Image")
                         .HasColumnType("text");
 

@@ -24,6 +24,7 @@ public class FoodItemsController(AppDbContext db) : ControllerBase
         string? Description,
         string? Image,
         decimal BasePrice,
+        decimal? DiscountPrice,
         bool IsVeg,
         bool Available,
         List<OptionGroupInput>? OptionGroups
@@ -56,6 +57,7 @@ public class FoodItemsController(AppDbContext db) : ControllerBase
                 i.Description,
                 i.Image,
                 i.BasePrice,
+                i.DiscountPrice,
                 i.IsVeg,
                 i.Available,
                 OptionGroups = i.OptionGroups.Select(g => new
@@ -96,6 +98,7 @@ public class FoodItemsController(AppDbContext db) : ControllerBase
                 i.Description,
                 i.Image,
                 i.BasePrice,
+                i.DiscountPrice,
                 i.IsVeg,
                 i.Available,
                 OptionGroups = i.OptionGroups.Select(g => new
@@ -128,6 +131,9 @@ public class FoodItemsController(AppDbContext db) : ControllerBase
         if (input.BasePrice < 0)
             return BadRequest(new { message = "Base price cannot be negative." });
 
+        if (input.DiscountPrice is < 0)
+            return BadRequest(new { message = "Offer price cannot be negative." });
+
         var categoryExists = await db.Categories.AnyAsync(c => c.Id == input.CategoryId);
         if (!categoryExists)
             return BadRequest(new { message = "Selected category does not exist." });
@@ -157,6 +163,9 @@ public class FoodItemsController(AppDbContext db) : ControllerBase
         if (input.BasePrice < 0)
             return BadRequest(new { message = "Base price cannot be negative." });
 
+        if (input.DiscountPrice is < 0)
+            return BadRequest(new { message = "Offer price cannot be negative." });
+
         var categoryExists = await db.Categories.AnyAsync(c => c.Id == input.CategoryId);
         if (!categoryExists)
             return BadRequest(new { message = "Selected category does not exist." });
@@ -166,6 +175,7 @@ public class FoodItemsController(AppDbContext db) : ControllerBase
         existing.Description = input.Description?.Trim() ?? string.Empty;
         existing.Image = string.IsNullOrWhiteSpace(input.Image) ? null : input.Image.Trim();
         existing.BasePrice = input.BasePrice;
+        existing.DiscountPrice = input.DiscountPrice;
         existing.IsVeg = input.IsVeg;
         existing.Available = input.Available;
 
@@ -196,6 +206,7 @@ public class FoodItemsController(AppDbContext db) : ControllerBase
         Description = input.Description?.Trim() ?? string.Empty,
         Image = string.IsNullOrWhiteSpace(input.Image) ? null : input.Image.Trim(),
         BasePrice = input.BasePrice,
+        DiscountPrice = input.DiscountPrice,
         IsVeg = input.IsVeg,
         Available = input.Available,
         OptionGroups = BuildOptionGroups(input.OptionGroups)

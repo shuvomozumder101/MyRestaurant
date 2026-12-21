@@ -97,6 +97,7 @@ public class FoodItem
     public string Description { get; set; } = string.Empty;
     public string? Image { get; set; }
     public decimal BasePrice { get; set; }
+    public decimal? DiscountPrice { get; set; }
     public bool IsVeg { get; set; }
     public bool Available { get; set; } = true;
     public List<OptionGroup> OptionGroups { get; set; } = new();
