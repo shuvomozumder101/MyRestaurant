@@ -21,8 +21,9 @@ import {
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
-const METHOD_GROUPS: { key: "cash" | "mobile" | "card"; title: string }[] = [
+const METHOD_GROUPS: { key: "cash" | "pos" | "mobile" | "card"; title: string }[] = [
   { key: "cash", title: "Pay at the table" },
+  { key: "pos", title: "POS machine (at table)" },
   { key: "mobile", title: "Mobile banking" },
   { key: "card", title: "Card" },
 ];
@@ -39,6 +40,7 @@ function CheckoutContent() {
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [method, setMethod] = useState<PaymentMethodId | null>(null);
+  const [posBank, setPosBank] = useState<string>("");
 
   const [couponInput, setCouponInput] = useState("");
   const [coupon, setCoupon] = useState<{ code: string; discountAmount: number } | null>(null);
@@ -49,6 +51,22 @@ function CheckoutContent() {
   const [error, setError] = useState("");
 
   const couponReqId = useRef(0);
+
+  const posBanks = useMemo(() => {
+    const raw = config?.posBanks ?? [];
+    const seen = new Set<string>();
+    const cleanList: string[] = [];
+    for (const b of raw) {
+      const trimmed = b?.trim();
+      if (!trimmed) continue;
+      const key = trimmed.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        cleanList.push(trimmed);
+      }
+    }
+    return cleanList;
+  }, [config?.posBanks]);
 
   useEffect(() => {
     setLines(readCart(table));
@@ -64,7 +82,14 @@ function CheckoutContent() {
     let active = true;
     getCheckoutConfig()
       .then((cfg) => {
-        if (active) setConfig(cfg);
+        if (!active) return;
+        setConfig(cfg);
+        const banks = (cfg.posBanks ?? []).map((b) => b.trim()).filter(Boolean);
+        if (banks.length === 0) {
+          setPosBank("");
+        } else {
+          setPosBank((prev) => (prev && banks.includes(prev) ? prev : banks[0]));
+        }
       })
       .catch(() => {
         if (active) {
@@ -72,15 +97,26 @@ function CheckoutContent() {
             taxPercent: 0,
             serviceChargePercent: 0,
             paymentMethods: [],
+            posBanks: [],
             estimatedMinutesMin: 10,
             estimatedMinutesMax: 30,
           });
+          setPosBank("");
         }
       });
     return () => {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (method !== "PosCard") return;
+    if (posBanks.length === 0) {
+      setPosBank("");
+    } else if (!posBanks.includes(posBank)) {
+      setPosBank(posBanks[0]);
+    }
+  }, [method, posBanks, posBank]);
 
   const subtotal = useMemo(
     () => round2(lines.reduce((n, l) => n + l.unitPrice * l.qty, 0)),
@@ -154,6 +190,9 @@ function CheckoutContent() {
     if (name.trim().length < 2) return setError("Please enter your name.");
     if (!/^\+?\d{10,15}$/.test(cleanedPhone)) return setError("Please enter a valid phone number.");
     if (!method) return setError("Please choose a payment method.");
+    if (method === "PosCard" && posBanks.length > 0 && !posBank.trim()) {
+      return setError("Please select your bank for POS machine payment.");
+    }
 
     setPlacing(true);
     try {
@@ -162,6 +201,7 @@ function CheckoutContent() {
         customerName: name.trim(),
         customerPhone: cleanedPhone,
         paymentMethod: method,
+        posBank: method === "PosCard" ? posBank.trim() || null : null,
         couponCode: coupon?.code,
         items: lines.map((l) => ({
           foodItemId: l.itemId,
@@ -185,6 +225,8 @@ function CheckoutContent() {
 
   const menuLink = routes.menu(table);
   const isCash = method === "Cash";
+  const isPos = method === "PosCard";
+  const isPayAtTable = isCash || isPos;
 
   if (!loaded) {
     return (
@@ -390,7 +432,14 @@ function CheckoutContent() {
                         key={m.id}
                         type="button"
                         aria-pressed={active}
-                        onClick={() => setMethod(m.id)}
+                        onClick={() => {
+                          setMethod(m.id);
+                          if (m.id === "PosCard") {
+                            setPosBank((prev) =>
+                              prev && posBanks.includes(prev) ? prev : (posBanks[0] ?? "")
+                            );
+                          }
+                        }}
                         className={`group relative flex w-full items-center gap-3 rounded-2xl border p-3.5 text-left transition-all ${
                           active
                             ? "border-orange-500 bg-orange-50/90 shadow-sm ring-2 ring-orange-500/20"
@@ -398,7 +447,7 @@ function CheckoutContent() {
                         }`}
                       >
                         <span
-                          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-sm font-extrabold text-white shadow-sm"
+                          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-xs font-extrabold text-white shadow-sm"
                           style={{ background: m.color }}
                         >
                           {m.badge}
@@ -431,7 +480,45 @@ function CheckoutContent() {
           })}
         </div>
 
-        {method && method !== "Cash" && (
+        {isPos && (
+          <div className="space-y-2.5 rounded-2xl border border-amber-300/80 bg-amber-50/85 p-3.5 text-xs text-amber-950">
+            <div>
+              <p className="font-bold">Select your POS bank (no card details needed)</p>
+              <p className="mt-0.5 text-amber-900/80">
+                The waiter will bring this bank&apos;s POS machine to Table {table || ""}.
+              </p>
+            </div>
+
+            {posBanks.length > 0 ? (
+              <div className="flex flex-wrap gap-2">
+                {posBanks.map((bank) => {
+                  const selected = posBank === bank;
+                  return (
+                    <button
+                      key={bank}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => setPosBank(bank)}
+                      className={`rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                        selected
+                          ? "border-slate-900 bg-slate-900 text-white shadow-sm"
+                          : "border-amber-300 bg-white text-slate-800 hover:border-slate-500"
+                      }`}
+                    >
+                      {bank}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="font-medium text-amber-900">
+                No POS banks are configured in Settings yet. The waiter will bring an available POS machine.
+              </p>
+            )}
+          </div>
+        )}
+
+        {method && !isPayAtTable && (
           <div className="rounded-xl border border-blue-200/70 bg-blue-50/70 px-3.5 py-2.5 text-xs font-medium text-blue-800">
             You will complete payment on the next screen. Your order goes to the
             kitchen right after payment is confirmed.
@@ -445,7 +532,6 @@ function CheckoutContent() {
         )}
       </section>
 
-      {/* Summary */}
       {/* Summary */}
       <section className="lg-card p-4 md:p-5">
         <div className="space-y-2.5 text-sm text-slate-700">
@@ -498,7 +584,7 @@ function CheckoutContent() {
         >
           {placing
             ? "Placing order..."
-            : isCash || !method
+            : isPayAtTable || !method
               ? `Place order · ${formatBDT(totals.total)}`
               : `Continue to payment · ${formatBDT(totals.total)}`}
         </button>

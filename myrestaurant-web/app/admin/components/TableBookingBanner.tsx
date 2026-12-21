@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { routes } from "@/lib/routes";
+import { computePrepTimer } from "@/lib/prepTimer";
 import {
   clearActiveTableOrder,
   getTableStatus,
@@ -36,12 +37,14 @@ export function TableBookingBanner({
   pollMs = 8000,
 }: TableBookingBannerProps) {
   const [live, setLive] = useState<TableLiveStatus | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const loadStatus = useCallback(async () => {
     if (tableNumber <= 0) return;
     try {
       const data = await getTableStatus(tableNumber);
       setLive(data);
+      setNowMs(Date.now());
 
       if (!data.isBooked) {
         clearActiveTableOrder(tableNumber);
@@ -63,10 +66,26 @@ export function TableBookingBanner({
     return () => clearInterval(timer);
   }, [tableNumber, pollMs, loadStatus]);
 
+  useEffect(() => {
+    const tick = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(tick);
+  }, []);
+
   if (tableNumber <= 0 || !live) return null;
 
-  const orderNumber = live.activeOrder?.orderNumber ?? null;
-  const status = live.activeOrder?.status;
+  const activeOrder = live.activeOrder;
+  const orderNumber = activeOrder?.orderNumber ?? null;
+  const status = activeOrder?.status;
+
+  const timer =
+    status === "Preparing"
+      ? computePrepTimer(
+          activeOrder?.estimatedPrepMinutes,
+          activeOrder?.prepStartedAt,
+          nowMs,
+          status,
+        )
+      : null;
 
   if (!live.isBooked) {
     return (
@@ -90,7 +109,11 @@ export function TableBookingBanner({
   return (
     <div
       role="status"
-      className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50/95 px-4 py-3 text-xs text-amber-950 shadow-sm"
+      className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs shadow-sm ${
+        timer?.isOverdue
+          ? "border-rose-300 bg-rose-50/95 text-rose-950"
+          : "border-amber-300 bg-amber-50/95 text-amber-950"
+      }`}
     >
       <div className="flex flex-wrap items-center gap-2">
         <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-600 px-2.5 py-0.5 text-[11px] font-extrabold text-white">
@@ -104,9 +127,21 @@ export function TableBookingBanner({
           </span>
         )}
 
-        <span className="font-semibold text-amber-900">
-          · {kitchenLabel(status)}
-        </span>
+        <span className="font-semibold">· {kitchenLabel(status)}</span>
+
+        {timer && (
+          <span
+            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-extrabold ${
+              timer.isOverdue
+                ? "animate-pulse border-rose-400 bg-rose-600 text-white"
+                : "border-amber-400/70 bg-white/85 text-amber-900"
+            }`}
+          >
+            {timer.isOverdue
+              ? `⚠️ Delayed · ${timer.shortLabel} (${timer.formatted})`
+              : `⏱ ${timer.formatted} · ${timer.shortLabel}`}
+          </span>
+        )}
       </div>
 
       {orderNumber && (

@@ -5,6 +5,22 @@ import AdminShell from "@/app/admin/components/AdminShell";
 import { getSettings, saveSettings, type RestaurantSettings } from "@/lib/api";
 import { getToken } from "@/lib/auth";
 
+const DEFAULT_POS_BANKS = [
+  "City Bank",
+  "BRAC Bank",
+  "Dutch-Bangla Bank",
+  "EBL",
+  "Islami Bank",
+];
+
+function parseBanks(csv?: string): string[] {
+  if (!csv || !csv.trim()) return [];
+  return csv
+    .split(",")
+    .map((b) => b.trim())
+    .filter(Boolean);
+}
+
 export default function SettingsPage() {
   const [form, setForm] = useState<RestaurantSettings>({
     taxEnabled: true,
@@ -12,7 +28,10 @@ export default function SettingsPage() {
     serviceChargeEnabled: false,
     serviceChargePercent: 5,
     defaultPrepMinutes: 20,
+    posBanksCsv: DEFAULT_POS_BANKS.join(","),
   });
+  const [posBanks, setPosBanks] = useState<string[]>([]);
+  const [newBank, setNewBank] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState("");
@@ -24,6 +43,7 @@ export default function SettingsPage() {
     try {
       const data = await getSettings(getToken());
       setForm(data);
+      setPosBanks(parseBanks(data.posBanksCsv));
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Failed to load settings");
     } finally {
@@ -34,6 +54,19 @@ export default function SettingsPage() {
   useEffect(() => {
     void loadSettings();
   }, [loadSettings]);
+
+  function addBank() {
+    const clean = newBank.trim();
+    if (!clean) return;
+    if (!posBanks.some((b) => b.toLowerCase() === clean.toLowerCase())) {
+      setPosBanks((prev) => [...prev, clean]);
+    }
+    setNewBank("");
+  }
+
+  function removeBank(bankToRemove: string) {
+    setPosBanks((prev) => prev.filter((b) => b !== bankToRemove));
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -47,17 +80,20 @@ export default function SettingsPage() {
     setError("");
     setSaving(true);
     try {
+      const normalizedCsv = posBanks.join(",");
       const payload: RestaurantSettings = {
         ...form,
         taxPercent: Math.max(0, Number(form.taxPercent) || 0),
         serviceChargePercent: Math.max(0, Number(form.serviceChargePercent) || 0),
         defaultPrepMinutes: Math.max(
           1,
-          Math.round(Number(form.defaultPrepMinutes) || 1)
+          Math.round(Number(form.defaultPrepMinutes) || 1),
         ),
+        posBanksCsv: normalizedCsv,
       };
       const updated = await saveSettings(token, payload);
       setForm(updated);
+      setPosBanks(parseBanks(updated.posBanksCsv));
       setMsg("Settings saved.");
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Failed to save settings");
@@ -69,7 +105,7 @@ export default function SettingsPage() {
   return (
     <AdminShell
       title="Settings"
-      subtitle="Configure tax/VAT, service charges, and default kitchen prep time"
+      subtitle="Configure tax/VAT, service charges, prep time, and POS machine banks"
     >
       <div className="space-y-6">
         {error && (
@@ -223,6 +259,66 @@ export default function SettingsPage() {
                   })
                 }
               />
+            </div>
+
+            {/* POS Machine Banks Section */}
+            <div className="lg-card-subtle space-y-4 p-4">
+              <div>
+                <span className="block text-sm font-bold text-slate-900">
+                  POS Machine Banks (Pay at Table)
+                </span>
+                <span className="lg-muted text-xs">
+                  Customers can choose from these banks so waiters bring the right POS machine.
+                </span>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {posBanks.map((bank) => (
+                  <span
+                    key={bank}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-bold text-amber-950"
+                  >
+                    {bank}
+                    <button
+                      type="button"
+                      onClick={() => removeBank(bank)}
+                      aria-label={`Remove ${bank}`}
+                      className="ml-0.5 rounded-full px-1 text-amber-700 transition hover:bg-amber-200 hover:text-amber-950"
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+                {posBanks.length === 0 && (
+                  <span className="lg-muted text-xs italic">
+                    No banks added yet.
+                  </span>
+                )}
+              </div>
+
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  placeholder="Add bank name (e.g. Prime Bank)"
+                  className="lg-input flex-1"
+                  value={newBank}
+                  onChange={(e) => setNewBank(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      addBank();
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={addBank}
+                  disabled={!newBank.trim()}
+                  className="lg-btn lg-btn-ghost shrink-0 px-4 text-xs font-bold"
+                >
+                  + Add
+                </button>
+              </div>
             </div>
 
             <div className="flex items-center justify-end pt-1">

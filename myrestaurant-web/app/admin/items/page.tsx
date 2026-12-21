@@ -932,7 +932,7 @@ function FoodItemsContent() {
                         Details, photo and optional choices like size or extras
                       </p>
                       <div className="mt-3 max-w-xs">
-                        <div className="mb-1 flex items-center justify-between text-[11px] font-medium text-slate-500">
+                        <div className="mb-1 flex items-center justify-between text-[11px] font-medium ">
                           <span>Form completion</span>
                           <span>{completionPercent}%</span>
                         </div>

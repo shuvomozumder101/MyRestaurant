@@ -2,7 +2,14 @@
 
 import { useCallback, useEffect, useState } from "react";
 import AdminShell from "@/app/admin/components/AdminShell";
-import { getOrders, updateOrderStatus, type Order, type OrderStatus } from "@/lib/api";
+import { computePrepTimer } from "@/lib/prepTimer";
+import {
+  getOrders,
+  setOrderPrepTime,
+  updateOrderStatus,
+  type Order,
+  type OrderStatus,
+} from "@/lib/api";
 import { getToken } from "@/lib/auth";
 
 interface KitchenItem {
@@ -21,6 +28,7 @@ interface KitchenTicket {
   status: OrderStatus;
   createdAt: string;
   prepTimeMinutes: number | null;
+  prepStartedAt?: string | null;
   items: KitchenItem[];
 }
 
@@ -33,6 +41,7 @@ interface LocalStoredOrder {
   tableNumber: string;
   status: OrderStatus;
   prepTimeMinutes?: number | null;
+  prepStartedAt?: string | null;
   createdAt: string;
   items: Array<{
     cartKey?: string;
@@ -43,6 +52,10 @@ interface LocalStoredOrder {
     spicy?: string;
     note?: string;
   }>;
+}
+
+function inferSource(orderNumber: string): "pos" | "customer" {
+  return orderNumber.toUpperCase().startsWith("ORD-") ? "pos" : "customer";
 }
 
 function readLocalOrders(): LocalStoredOrder[] {
@@ -77,11 +90,13 @@ function formatElapsed(isoDate: string, nowMs: number | null): string {
 
 export default function KitchenDisplayPage() {
   const [tickets, setTickets] = useState<KitchenTicket[]>([]);
-  const [prepMap, setPrepMap] = useState<Record<number, number>>({});
-  const [prepDrafts, setPrepDrafts] = useState<Record<number, string>>({});
-  const [busyId, setBusyId] = useState<number | null>(null);
+  const [prepMap, setPrepMap] = useState<Record<string, number>>({});
+  const [prepStartedMap, setPrepStartedMap] = useState<Record<string, string>>({});
+  const [prepDrafts, setPrepDrafts] = useState<Record<string, string>>({});
+  const [busyKey, setBusyKey] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number | null>(null);
   const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
 
   const refresh = useCallback(async () => {
     const localList = readLocalOrders();
@@ -98,22 +113,26 @@ export default function KitchenDisplayPage() {
 
     const mappedApi: KitchenTicket[] = apiOrders
       .filter((o) => o.status === "Confirmed" || o.status === "Preparing")
-      .map((o) => ({
-        id: o.id,
-        orderNumber: o.orderNumber,
-        tableNumber: String(o.tableNumber),
-        status: o.status,
-        createdAt: o.createdAt,
-        prepTimeMinutes: prepMap[o.id] ?? null,
-        items: o.items.map((item) => ({
-          id: item.id,
-          name: item.name,
-          quantity: item.quantity,
-          chosenOptions: item.chosenOptions ?? [],
-          note: item.note,
-          isAddon: item.isAddon,
-        })),
-      }));
+      .map((o) => {
+        const key = `${inferSource(o.orderNumber)}:${o.id}`;
+        return {
+          id: o.id,
+          orderNumber: o.orderNumber,
+          tableNumber: String(o.tableNumber),
+          status: o.status,
+          createdAt: o.createdAt,
+          prepTimeMinutes: prepMap[key] ?? o.prepMinutes ?? null,
+          prepStartedAt: o.prepStartedAt ?? prepStartedMap[key] ?? null,
+          items: o.items.map((item) => ({
+            id: item.id,
+            name: item.name,
+            quantity: item.quantity,
+            chosenOptions: item.chosenOptions ?? [],
+            note: item.note,
+            isAddon: item.isAddon,
+          })),
+        };
+      });
 
     const seenOrderNumbers = new Set(mappedApi.map((t) => t.orderNumber));
     const merged: KitchenTicket[] = [...mappedApi];
@@ -123,13 +142,15 @@ export default function KitchenDisplayPage() {
         (loc.status === "Confirmed" || loc.status === "Preparing") &&
         !seenOrderNumbers.has(loc.orderNumber)
       ) {
+        const key = `${inferSource(loc.orderNumber)}:${loc.id}`;
         merged.push({
           id: loc.id,
           orderNumber: loc.orderNumber,
           tableNumber: String(loc.tableNumber),
           status: loc.status,
           createdAt: loc.createdAt,
-          prepTimeMinutes: prepMap[loc.id] ?? loc.prepTimeMinutes ?? null,
+          prepTimeMinutes: prepMap[key] ?? loc.prepTimeMinutes ?? null,
+          prepStartedAt: loc.prepStartedAt ?? prepStartedMap[key] ?? null,
           items: loc.items.map((item, idx) => ({
             id: item.cartKey ?? `${loc.id}-${idx}`,
             name: item.name,
@@ -145,7 +166,7 @@ export default function KitchenDisplayPage() {
 
     setTickets(merged);
     setNowMs(Date.now());
-  }, [prepMap]);
+  }, [prepMap, prepStartedMap]);
 
   useEffect(() => {
     setNowMs(Date.now());
@@ -157,7 +178,7 @@ export default function KitchenDisplayPage() {
 
     const clockTimer = setInterval(() => {
       setNowMs(Date.now());
-    }, 30000);
+    }, 1000);
 
     return () => {
       clearInterval(pollTimer);
@@ -166,8 +187,10 @@ export default function KitchenDisplayPage() {
   }, [refresh]);
 
   async function handleStatusChange(ticket: KitchenTicket, nextStatus: OrderStatus) {
-    setBusyId(ticket.id);
+    const key = `${inferSource(ticket.orderNumber)}:${ticket.id}`;
+    setBusyKey(key);
     setNotice("");
+    setError("");
 
     const localList = readLocalOrders();
     writeLocalOrders(
@@ -187,16 +210,22 @@ export default function KitchenDisplayPage() {
 
     setNotice(`Table #${ticket.tableNumber} (#${ticket.orderNumber}) → ${nextStatus}.`);
     await refresh();
-    setBusyId(null);
+    setBusyKey(null);
   }
 
   async function handleSetPrepTime(ticket: KitchenTicket, minutes: number) {
     const cleanMins = Math.max(1, Math.min(240, Math.round(minutes)));
-    setBusyId(ticket.id);
-    setNotice("");
+    const source = inferSource(ticket.orderNumber);
+    const key = `${source}:${ticket.id}`;
+    const startedIso = new Date().toISOString();
 
-    setPrepMap((prev) => ({ ...prev, [ticket.id]: cleanMins }));
-    setPrepDrafts((prev) => ({ ...prev, [ticket.id]: String(cleanMins) }));
+    setBusyKey(key);
+    setNotice("");
+    setError("");
+
+    setPrepMap((prev) => ({ ...prev, [key]: cleanMins }));
+    setPrepStartedMap((prev) => ({ ...prev, [key]: startedIso }));
+    setPrepDrafts((prev) => ({ ...prev, [key]: String(cleanMins) }));
 
     const nextStatus: OrderStatus =
       ticket.status === "Confirmed" ? "Preparing" : ticket.status;
@@ -205,17 +234,26 @@ export default function KitchenDisplayPage() {
     writeLocalOrders(
       localList.map((item) =>
         item.id === ticket.id
-          ? { ...item, prepTimeMinutes: cleanMins, status: nextStatus }
+          ? {
+              ...item,
+              prepTimeMinutes: cleanMins,
+              prepStartedAt: startedIso,
+              status: nextStatus,
+            }
           : item,
       ),
     );
 
     const token = getToken();
-    if (token && nextStatus !== ticket.status) {
+    if (token) {
       try {
-        await updateOrderStatus(token, ticket.id, nextStatus);
-      } catch {
-        // Ignore if local-only order
+        await setOrderPrepTime(token, ticket.id, cleanMins, source);
+      } catch (err) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Could not save prep time to server; kept locally.",
+        );
       }
     }
 
@@ -223,7 +261,7 @@ export default function KitchenDisplayPage() {
       `Table #${ticket.tableNumber} (#${ticket.orderNumber}) prep time set to ${cleanMins} mins.`,
     );
     await refresh();
-    setBusyId(null);
+    setBusyKey(null);
   }
 
   return (
@@ -252,10 +290,19 @@ export default function KitchenDisplayPage() {
           </button>
         </div>
 
+        {error && (
+          <div
+            role="alert"
+            className="rounded-2xl border border-rose-400/30 bg-rose-500/10 px-4 py-3 text-sm font-medium"
+          >
+            {error}
+          </div>
+        )}
+
         {notice && (
           <div
             role="status"
-            className="rounded-2xl border border-emerald-400/30 bg-emerald-500/10 px-4 py-3 text-sm font-medium text-emerald-700 "
+            className="rounded-2xl border border-emerald-400/30 bg-emerald-500/10 px-4 py-3 text-sm font-medium"
           >
             {notice}
           </div>
@@ -274,20 +321,27 @@ export default function KitchenDisplayPage() {
         ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
             {tickets.map((order) => {
-              const isBusy = busyId === order.id;
+              const key = `${inferSource(order.orderNumber)}:${order.id}`;
+              const isBusy = busyKey === key;
               const draftVal =
-                prepDrafts[order.id] ??
+                prepDrafts[key] ??
                 (order.prepTimeMinutes ? String(order.prepTimeMinutes) : "25");
+              const timer = computePrepTimer(
+                order.prepTimeMinutes,
+                order.prepStartedAt,
+                nowMs ?? Date.now(),
+                order.status,
+              );
 
               return (
                 <article
-                  key={order.id}
+                  key={key}
                   className="lg-card flex flex-col justify-between rounded-3xl p-5 shadow-md"
                 >
                   <div>
                     <div className="flex items-start justify-between gap-2 border-b border-white/15 pb-3">
                       <div>
-                        <span className="text-xl font-black ">
+                        <span className="text-xl font-black">
                           Table #{order.tableNumber}
                         </span>
                         <p className="lg-muted text-xs">
@@ -298,17 +352,25 @@ export default function KitchenDisplayPage() {
                       <span
                         className={`rounded-full px-3 py-1 text-xs font-bold ${
                           order.status === "Preparing"
-                            ? "bg-amber-400/20 "
-                            : "bg-sky-400/20 text-sky-700 dark:text-sky-200"
+                            ? "bg-amber-400/20"
+                            : "bg-sky-400/20 text-sky-700"
                         }`}
                       >
                         {order.status}
                       </span>
                     </div>
 
-                    {order.prepTimeMinutes && (
-                      <div className="mt-3 rounded-xl border border-emerald-400/30 bg-emerald-500/15 px-3 py-1.5 text-center text-xs font-extrabold text-emerald-700 ">
-                        ⏱️ Estimated Prep Time: {order.prepTimeMinutes} mins
+                    {order.prepTimeMinutes && timer && (
+                      <div
+                        className={`mt-3 rounded-xl border px-3 py-1.5 text-center font-mono text-xs font-extrabold ${
+                          timer.isOverdue
+                            ? "animate-pulse border-rose-400/50 bg-rose-500/15"
+                            : "border-emerald-400/30 bg-emerald-500/15"
+                        }`}
+                      >
+                        {timer.isOverdue
+                          ? `🚨 LATE ${timer.formatted} · Prep was ${order.prepTimeMinutes}m`
+                          : `⏱️ ${timer.formatted} left · Prep ${order.prepTimeMinutes}m`}
                       </div>
                     )}
 
@@ -345,7 +407,7 @@ export default function KitchenDisplayPage() {
 
                   {/* Prep Time Quick Picker */}
                   <div className="mt-4 space-y-2 rounded-2xl border border-amber-400/25 bg-amber-500/10 p-3">
-                    <p className="text-[11px] font-bold uppercase tracking-wider ">
+                    <p className="text-[11px] font-bold uppercase tracking-wider">
                       Set Kitchen Time (mins)
                     </p>
                     <div className="flex flex-wrap gap-1.5">
@@ -374,7 +436,7 @@ export default function KitchenDisplayPage() {
                         onChange={(e) =>
                           setPrepDrafts((prev) => ({
                             ...prev,
-                            [order.id]: e.target.value,
+                            [key]: e.target.value,
                           }))
                         }
                         className="lg-input w-20 py-1.5 text-xs font-bold"

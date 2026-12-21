@@ -65,7 +65,7 @@ export type RestaurantTable = {
   tableNumber: number;
   seats: number;
   qrUrl: string;
-  status: "Free" | "Occupied";
+  status: "Free" | "Booked";
 };
 
 export type OrderStatus =
@@ -114,6 +114,7 @@ export type Order = {
   prepMinutes: number;
   createdAt: string;
   items: OrderItem[];
+  prepStartedAt?: string | null;
 };
 
 export type Coupon = {
@@ -132,6 +133,7 @@ export type RestaurantSettings = {
   serviceChargeEnabled: boolean;
   serviceChargePercent: number;
   defaultPrepMinutes: number;
+  posBanksCsv?: string;
 };
 
 async function req<T>(
@@ -321,3 +323,17 @@ export const saveSettings = (token: string, body: RestaurantSettings) =>
     { method: "PUT", body: JSON.stringify(body) },
     token
   );
+  
+export const setOrderPrepTime = (
+  token: string,
+  id: number,
+  minutes: number,
+  source?: "customer" | "pos"
+) => {
+  const query = source ? `?source=${encodeURIComponent(source)}` : "";
+  return req<{ id: number; estimatedPrepMinutes: number; status: OrderStatus }>(
+    `/api/admin/orders/${id}/prep-time${query}`,
+    { method: "PATCH", body: JSON.stringify({ minutes }) },
+    token
+  );
+};

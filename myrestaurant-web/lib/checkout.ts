@@ -1,16 +1,17 @@
 import { API_BASE } from "./media";
 
-export type PaymentMethodId = "Cash" | "BKash" | "Nagad" | "Rocket" | "Card";
+export type PaymentMethodId = "Cash" | "PosCard" | "BKash" | "Nagad" | "Rocket" | "Card";
 
 export const PAYMENT_METHODS: {
   id: PaymentMethodId;
   label: string;
   hint: string;
-  group: "cash" | "mobile" | "card";
+  group: "cash" | "pos" | "mobile" | "card";
   badge: string;
   color: string;
 }[] = [
   { id: "Cash", label: "Cash", hint: "Pay at your table", group: "cash", badge: "৳", color: "#16a34a" },
+  { id: "PosCard", label: "POS Machine", hint: "Pay by card at your table", group: "pos", badge: "POS", color: "#d97706" },
   { id: "BKash", label: "bKash", hint: "Mobile banking", group: "mobile", badge: "bK", color: "#e2136e" },
   { id: "Nagad", label: "Nagad", hint: "Mobile banking", group: "mobile", badge: "Na", color: "#f26522" },
   { id: "Rocket", label: "Rocket", hint: "Mobile banking", group: "mobile", badge: "Ro", color: "#8c3494" },
@@ -21,6 +22,7 @@ export type CheckoutConfig = {
   taxPercent: number;
   serviceChargePercent: number;
   paymentMethods: string[];
+  posBanks: string[];
   estimatedMinutesMin: number;
   estimatedMinutesMax: number;
 };
@@ -65,13 +67,14 @@ export type CreateOrderPayload = {
   tableNumber: number;
   customerName: string;
   customerPhone: string;
-  paymentMethod: PaymentMethodId;
-  couponCode?: string;
+  paymentMethod: string; // e.g. "Cash", "PosCard", "BKash", "Nagad", "Card"
+  posBank?: string | null; // e.g. "City Bank" when paymentMethod === "PosCard"
+  couponCode?: string | null;
   items: {
     foodItemId: number;
     quantity: number;
-    note?: string;
-    selections: { group: string; labels: string[] }[];
+    note?: string | null;
+    selections?: { group: string; labels: string[] }[];
   }[];
 };
 
@@ -80,6 +83,8 @@ export type TableActiveOrder = {
   status: string;
   paymentStatus: string;
   createdAt: string;
+  estimatedPrepMinutes?: number | null;
+  prepStartedAt?: string | null;
 };
 
 export type TableLiveStatus = {
@@ -132,7 +137,25 @@ async function request<T>(
   return data as T;
 }
 
-export const getCheckoutConfig = () => request<CheckoutConfig>("/api/checkout/config");
+export async function getCheckoutConfig(): Promise<CheckoutConfig> {
+  const res = await fetch(`${API_BASE}/api/checkout/config`, {
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error("Failed to load checkout config");
+
+  const data = await res.json();
+  const rawBanks: string[] = Array.isArray(data.posBanks)
+    ? data.posBanks
+    : typeof data.posBanksCsv === "string"
+      ? data.posBanksCsv.split(",")
+      : [];
+
+  const posBanks = Array.from(
+    new Set(rawBanks.map((b) => String(b).trim()).filter(Boolean)),
+  );
+
+  return { ...data, posBanks };
+}
 
 export const validateCoupon = (code: string, subtotal: number) =>
   request<CouponCheck>("/api/coupons/validate", {

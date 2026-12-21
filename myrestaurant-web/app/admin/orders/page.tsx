@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import AdminShell from "@/app/admin/components/AdminShell";
+import { computePrepTimer } from "@/lib/prepTimer";
 import {
   formatBDT,
   getOrders,
@@ -34,6 +35,21 @@ interface StatusStyle {
   bar: string;
 }
 
+function isPosPayment(method?: string): boolean {
+  if (!method) return false;
+  const upper = method.trim().toUpperCase();
+  return upper === "POSCARD" || upper.startsWith("POS");
+}
+
+function isTablePaymentPending(
+  order: Pick<Order, "paymentMethod" | "paymentStatus">,
+): boolean {
+  return (
+    (order.paymentMethod === "Cash" || isPosPayment(order.paymentMethod)) &&
+    order.paymentStatus === "Pending"
+  );
+}
+
 function inferOrderSource(
   order: Pick<Order, "id" | "orderNumber">,
 ): "pos" | "customer" {
@@ -61,20 +77,18 @@ function getStatusStyles(status: OrderStatus): StatusStyle {
       };
     case "Preparing":
       return {
-        badge:
-          "border-amber-400/30 bg-amber-500/15 text-amber-700 ",
+        badge: "border-amber-400/30 bg-amber-500/15 text-amber-700 ",
         bar: "bg-amber-400",
       };
     case "Ready":
       return {
-        badge:
-          "border-emerald-400/30 bg-emerald-500/15  ",
+        badge: "border-emerald-400/30 bg-emerald-500/15  ",
         bar: "bg-emerald-400",
       };
     case "Served":
       return {
         badge:
-          "border-indigo-400/30 bg-indigo-500/15 text-indigo-700 dark:text-indigo-200",
+          "border-indigo-400/30 bg-indigo-500/15 text-indigo-700 ",
         bar: "bg-indigo-400",
       };
     case "Cancelled":
@@ -86,8 +100,7 @@ function getStatusStyles(status: OrderStatus): StatusStyle {
     case "Completed":
     default:
       return {
-        badge:
-          "border-slate-400/30 bg-slate-500/15 text-slate-700 ",
+        badge: "border-slate-400/30 bg-slate-500/15 text-slate-700 ",
         bar: "bg-slate-400",
       };
   }
@@ -156,7 +169,7 @@ export default function AdminOrdersPage() {
 
     const clockTimer = setInterval(() => {
       setNowMs(Date.now());
-    }, 30000);
+    }, 1000);
 
     return () => {
       clearInterval(pollTimer);
@@ -192,7 +205,8 @@ export default function AdminOrdersPage() {
 
   const summary = useMemo(() => {
     let activeOrders = 0;
-    let pendingCash = 0;
+    let pendingTablePay = 0;
+    let lateOrders = 0;
     let revenue = 0;
 
     for (const o of orders) {
@@ -203,25 +217,33 @@ export default function AdminOrdersPage() {
       ) {
         activeOrders += 1;
       }
-      if (
-        o.paymentMethod === "Cash" &&
-        o.paymentStatus === "Pending" &&
-        o.status !== "Cancelled"
-      ) {
-        pendingCash += 1;
+      if (isTablePaymentPending(o) && o.status !== "Cancelled") {
+        pendingTablePay += 1;
       }
       if (o.status !== "Cancelled") {
         revenue += o.total;
+      }
+      if (nowMs !== null) {
+        const timer = computePrepTimer(
+          o.prepMinutes,
+          o.prepStartedAt,
+          nowMs,
+          o.status,
+        );
+        if (timer?.isOverdue) {
+          lateOrders += 1;
+        }
       }
     }
 
     return {
       total: orders.length,
       activeOrders,
-      pendingCash,
+      pendingTablePay,
+      lateOrders,
       revenue,
     };
-  }, [orders]);
+  }, [orders, nowMs]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -237,6 +259,7 @@ export default function AdminOrdersPage() {
         o.orderNumber.toLowerCase().includes(q) ||
         o.customerName.toLowerCase().includes(q) ||
         o.customerPhone.toLowerCase().includes(q) ||
+        o.paymentMethod.toLowerCase().includes(q) ||
         String(o.tableNumber) === q ||
         `table ${o.tableNumber}` === q ||
         `#${o.tableNumber}` === q
@@ -280,7 +303,7 @@ export default function AdminOrdersPage() {
     }
   }
 
-  async function handleMarkCashPaid(order: Order) {
+  async function handleMarkTablePaid(order: Order) {
     const token = getToken();
     if (!token) {
       setError("Please log in again.");
@@ -299,9 +322,11 @@ export default function AdminOrdersPage() {
           orderKey(item) === key ? { ...item, paymentStatus: "Paid" } : item,
         ),
       );
-      setSuccess(`Cash payment recorded for order #${order.orderNumber}.`);
+      setSuccess(
+        `${isPosPayment(order.paymentMethod) ? "POS" : "Cash"} payment recorded for order #${order.orderNumber}.`,
+      );
     } catch {
-      setError(`Could not mark cash paid for #${order.orderNumber}.`);
+      setError(`Could not mark payment paid for #${order.orderNumber}.`);
     } finally {
       setBusyKey(null);
     }
@@ -345,35 +370,49 @@ export default function AdminOrdersPage() {
         )}
 
         {/* Summary KPI Cards */}
-        <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
           {[
             {
               label: "Total orders",
               value: summary.total,
               icon: "🧾",
+              alert: false,
             },
             {
               label: "In kitchen / active",
               value: summary.activeOrders,
               icon: "🔥",
+              alert: false,
             },
             {
-              label: "Pending cash",
-              value: summary.pendingCash,
-              icon: "💵",
+              label: "Late orders",
+              value: summary.lateOrders,
+              icon: "🚨",
+              alert: summary.lateOrders > 0,
+            },
+            {
+              label: "Pending table pay",
+              value: summary.pendingTablePay,
+              icon: "💳",
+              alert: false,
             },
             {
               label: "Gross sales",
               value: formatBDT(summary.revenue),
               icon: "💰",
+              alert: false,
             },
           ].map((stat) => (
             <div
               key={stat.label}
-              className="rounded-2xl border border-white/15 bg-white/60 p-4 shadow-[0_10px_25px_-18px_rgba(15,23,42,0.45)] backdrop-blur-xl dark:bg-white/[0.04]"
+              className={`rounded-2xl border p-4 shadow-[0_10px_25px_-18px_rgba(15,23,42,0.45)] backdrop-blur-xl ${
+                stat.alert
+                  ? "border-rose-400/50 bg-rose-500/10 text-rose-900 dark:text-rose-100"
+                  : "border-white/15 bg-white/60 dark:bg-white/[0.04]"
+              }`}
             >
               <div className="flex items-center justify-between">
-                <p className="text-xs font-medium text-slate-500  sm:text-sm">
+                <p className="text-xs font-medium text-slate-500 sm:text-sm">
                   {stat.label}
                 </p>
                 <span className="text-lg" aria-hidden="true">
@@ -393,7 +432,7 @@ export default function AdminOrdersPage() {
             <div className="relative min-w-[220px] flex-1">
               <input
                 type="search"
-                placeholder="Search order #, table #, customer name or phone..."
+                placeholder="Search order #, table #, customer, phone or POS bank..."
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 className="lg-input pr-10"
@@ -403,7 +442,7 @@ export default function AdminOrdersPage() {
                   type="button"
                   onClick={() => setQuery("")}
                   aria-label="Clear search"
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-sm font-bold text-slate-400 hover:text-slate-700 dark:hover:text-white"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-sm font-bold text-slate-700 hover:text-slate-700 dark:hover:text-white"
                 >
                   ×
                 </button>
@@ -520,17 +559,30 @@ export default function AdminOrdersPage() {
               const nextStatus = getNextStatus(o.status);
               const key = orderKey(o);
               const isBusy = busyKey === key;
-              const isCashPending =
-                o.paymentMethod === "Cash" && o.paymentStatus === "Pending";
+              const isPayPending = isTablePaymentPending(o);
+              const posOrder = isPosPayment(o.paymentMethod);
+              const prepTimer =
+                nowMs !== null
+                  ? computePrepTimer(
+                      o.prepMinutes,
+                      o.prepStartedAt,
+                      nowMs,
+                      o.status,
+                    )
+                  : null;
 
               return (
                 <article
                   key={key}
-                  className="lg-card relative flex flex-col justify-between overflow-hidden rounded-3xl p-5 shadow-[0_14px_30px_-22px_rgba(15,23,42,0.55)] transition hover:border-white/25"
+                  className={`lg-card relative flex flex-col justify-between overflow-hidden rounded-3xl p-5 shadow-[0_14px_30px_-22px_rgba(15,23,42,0.55)] transition hover:border-white/25 ${
+                    prepTimer?.isOverdue ? "ring-2 ring-rose-400/50" : ""
+                  }`}
                 >
                   <span
                     aria-hidden="true"
-                    className={`absolute inset-y-0 left-0 w-1.5 ${statusStyle.bar}`}
+                    className={`absolute inset-y-0 left-0 w-1.5 ${
+                      prepTimer?.isOverdue ? "bg-rose-500" : statusStyle.bar
+                    }`}
                   />
 
                   <div>
@@ -549,6 +601,19 @@ export default function AdminOrdersPage() {
                           >
                             {o.status}
                           </span>
+                          {prepTimer && (
+                            <span
+                              className={`rounded-full border px-2.5 py-0.5 font-mono text-xs font-bold ${
+                                prepTimer.isOverdue
+                                  ? "animate-pulse border-rose-400/60 bg-rose-500/15 text-rose-700 dark:text-rose-200"
+                                  : "border-sky-400/30 bg-sky-500/10 text-sky-700 dark:text-sky-200"
+                              }`}
+                            >
+                              {prepTimer.isOverdue
+                                ? `Late ${prepTimer.formatted}`
+                                : `⏱ ${prepTimer.formatted}`}
+                            </span>
+                          )}
                           {nowMs && (
                             <span className="text-xs text-slate-500 ">
                               · {formatTimeAgo(o.createdAt, nowMs)}
@@ -558,7 +623,7 @@ export default function AdminOrdersPage() {
 
                         <p className="text-xs text-slate-600 ">
                           <span className="font-semibold">{o.customerName}</span>{" "}
-                          <span className="text-slate-400">
+                          <span className="text-slate-700">
                             ({o.customerPhone})
                           </span>
                         </p>
@@ -567,7 +632,7 @@ export default function AdminOrdersPage() {
                       <div className="flex flex-wrap items-center gap-2">
                         <span
                           className={`rounded-full border px-3 py-1 text-xs font-semibold ${
-                            isCashPending
+                            isPayPending
                               ? "border-amber-400/30 bg-amber-500/10 text-amber-700 "
                               : "border-white/15 bg-white/10"
                           }`}
@@ -575,14 +640,18 @@ export default function AdminOrdersPage() {
                           {o.paymentMethod} · {o.paymentStatus}
                         </span>
 
-                        {isCashPending && o.status !== "Cancelled" && (
+                        {isPayPending && o.status !== "Cancelled" && (
                           <button
                             type="button"
                             disabled={isBusy}
-                            onClick={() => void handleMarkCashPaid(o)}
+                            onClick={() => void handleMarkTablePaid(o)}
                             className="lg-btn rounded-xl px-3.5 py-1.5 text-xs font-bold disabled:opacity-50"
                           >
-                            {isBusy ? "Updating..." : "✓ Mark Cash Paid"}
+                            {isBusy
+                              ? "Updating..."
+                              : posOrder
+                                ? "✓ Mark POS Paid"
+                                : "✓ Mark Cash Paid"}
                           </button>
                         )}
 
