@@ -62,7 +62,7 @@ export default function AdminDashboardPage() {
       .filter((o) => o.paymentStatus === "Paid" || o.status === "Completed")
       .reduce((sum, o) => sum + (o.total || 0), 0);
 
-    const occupied = tables.filter((t) => t.status === "Occupied").length;
+    const occupied = tables.filter((t) => t.status === "Booked").length;
 
     const itemCounts = new Map<string, number>();
     for (const order of orders) {

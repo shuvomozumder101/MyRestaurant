@@ -128,7 +128,7 @@ export default function AdminTablesPage() {
             className={`rounded-2xl border p-4 text-sm font-medium ${
               error
                 ? "border-red-400/60 bg-red-500/10 text-red-700 dark:text-red-200"
-                : "border-emerald-400/60 bg-emerald-500/10 text-emerald-700 dark:text-emerald-200"
+                : "border-emerald-400/60 bg-emerald-500/10 text-emerald-700"
             }`}
           >
             <div className="flex items-center justify-between gap-3">
