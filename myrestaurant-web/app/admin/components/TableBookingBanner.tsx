@@ -13,6 +13,7 @@ import {
 type TableBookingBannerProps = {
   tableNumber: number;
   pollMs?: number;
+  variant?: "banner" | "inline";
 };
 
 function kitchenLabel(status?: string) {
@@ -35,6 +36,7 @@ function kitchenLabel(status?: string) {
 export function TableBookingBanner({
   tableNumber,
   pollMs = 8000,
+  variant = "banner",
 }: TableBookingBannerProps) {
   const [live, setLive] = useState<TableLiveStatus | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -86,6 +88,68 @@ export function TableBookingBanner({
           status,
         )
       : null;
+
+  if (variant === "inline") {
+    if (!live.isBooked) {
+      return (
+        <div
+          role="status"
+          className="inline-flex items-center gap-2 rounded-full border border-emerald-200/90 bg-emerald-50/90 px-3 py-1 text-[11px] text-emerald-950"
+        >
+          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-extrabold text-white">
+            <span className="h-1.5 w-1.5 rounded-full bg-white" />
+            Table available
+          </span>
+          <span className="truncate font-medium text-emerald-900">
+            Ready for new order
+          </span>
+        </div>
+      );
+    }
+
+    return (
+      <div
+        role="status"
+        className={`inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] ${
+          timer?.isOverdue
+            ? "border-rose-300 bg-rose-50/95 text-rose-950"
+            : "border-amber-300 bg-amber-50/95 text-amber-950"
+        }`}
+      >
+        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-600 px-2 py-0.5 text-[10px] font-extrabold text-white">
+          <span className="h-1.5 w-1.5 rounded-full bg-white" />
+          Booked
+        </span>
+
+        {orderNumber && (
+          <span className="shrink-0 font-mono text-[10px] font-bold text-slate-900">
+            #{orderNumber}
+          </span>
+        )}
+
+        {timer && (
+          <span
+            className={`shrink-0 rounded-full px-1.5 py-0.5 font-mono text-[10px] font-extrabold ${
+              timer.isOverdue
+                ? "bg-rose-600 text-white"
+                : "bg-white/85 text-amber-900"
+            }`}
+          >
+            {timer.formatted}
+          </span>
+        )}
+
+        {orderNumber && (
+          <Link
+            href={routes.order(orderNumber)}
+            className="shrink-0 rounded-full bg-slate-900 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-slate-800"
+          >
+            Track →
+          </Link>
+        )}
+      </div>
+    );
+  }
 
   if (!live.isBooked) {
     return (

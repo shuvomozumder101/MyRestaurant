@@ -88,6 +88,63 @@ function formatElapsed(isoDate: string, nowMs: number | null): string {
   return `${mins}m ago`;
 }
 
+function getSpiceBadgeStyle(label: string) {
+  const pct = Math.max(
+    0,
+    Math.min(100, parseInt(label.replace(/\D/g, ""), 10) || 0)
+  );
+  const hue = Math.round(130 - pct * 1.15);
+  return {
+    backgroundColor: `hsla(${hue}, 82%, 46%, 0.16)`,
+    borderColor: `hsla(${hue}, 82%, 40%, 0.45)`,
+    color: `hsl(${hue}, 78%, 28%)`,
+  };
+}
+
+function isSpiceOption(opt: string) {
+  const lower = opt.toLowerCase();
+  return /\d+\s*%/.test(opt) || lower.includes("spice") || lower.includes("spicy");
+}
+
+function KitchenOptionBadges({ options }: { options: string[] }) {
+  if (!options || options.length === 0) return null;
+
+  return (
+    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+      {options.map((raw, idx) => {
+        const text = raw.trim();
+        if (!text) return null;
+
+        if (isSpiceOption(text)) {
+          const pctMatch = text.match(/(\d+)\s*%/);
+          const displayLabel = pctMatch
+            ? `${pctMatch[1]}%`
+            : text.replace(/^spice\s*(level)?\s*:?\s*/i, "");
+          return (
+            <span
+              key={`${text}-${idx}`}
+              style={getSpiceBadgeStyle(displayLabel)}
+              className="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-extrabold"
+            >
+              <span>🌶️</span>
+              <span>Spice: {displayLabel}</span>
+            </span>
+          );
+        }
+
+        return (
+          <span
+            key={`${text}-${idx}`}
+            className="inline-flex items-center gap-1 rounded-full border border-slate-200/80 bg-white/80 px-2.5 py-0.5 text-[11px] font-bold text-slate-700"
+          >
+            {text}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
 export default function KitchenDisplayPage() {
   const [tickets, setTickets] = useState<KitchenTicket[]>([]);
   const [prepMap, setPrepMap] = useState<Record<string, number>>({});
@@ -156,7 +213,7 @@ export default function KitchenDisplayPage() {
             name: item.name,
             quantity: item.quantity,
             chosenOptions: [item.size, item.quality, item.spicy].filter(
-              (v): v is string => Boolean(v),
+              (v): v is string => Boolean(v)
             ),
             note: item.note,
           })),
@@ -186,7 +243,10 @@ export default function KitchenDisplayPage() {
     };
   }, [refresh]);
 
-  async function handleStatusChange(ticket: KitchenTicket, nextStatus: OrderStatus) {
+  async function handleStatusChange(
+    ticket: KitchenTicket,
+    nextStatus: OrderStatus
+  ) {
     const key = `${inferSource(ticket.orderNumber)}:${ticket.id}`;
     setBusyKey(key);
     setNotice("");
@@ -195,8 +255,8 @@ export default function KitchenDisplayPage() {
     const localList = readLocalOrders();
     writeLocalOrders(
       localList.map((item) =>
-        item.id === ticket.id ? { ...item, status: nextStatus } : item,
-      ),
+        item.id === ticket.id ? { ...item, status: nextStatus } : item
+      )
     );
 
     const token = getToken();
@@ -208,7 +268,9 @@ export default function KitchenDisplayPage() {
       }
     }
 
-    setNotice(`Table #${ticket.tableNumber} (#${ticket.orderNumber}) → ${nextStatus}.`);
+    setNotice(
+      `Table #${ticket.tableNumber} (#${ticket.orderNumber}) → ${nextStatus}.`
+    );
     await refresh();
     setBusyKey(null);
   }
@@ -240,8 +302,8 @@ export default function KitchenDisplayPage() {
               prepStartedAt: startedIso,
               status: nextStatus,
             }
-          : item,
-      ),
+          : item
+      )
     );
 
     const token = getToken();
@@ -252,13 +314,13 @@ export default function KitchenDisplayPage() {
         setError(
           err instanceof Error
             ? err.message
-            : "Could not save prep time to server; kept locally.",
+            : "Could not save prep time to server; kept locally."
         );
       }
     }
 
     setNotice(
-      `Table #${ticket.tableNumber} (#${ticket.orderNumber}) prep time set to ${cleanMins} mins.`,
+      `Table #${ticket.tableNumber} (#${ticket.orderNumber}) prep time set to ${cleanMins} mins.`
     );
     await refresh();
     setBusyKey(null);
@@ -330,7 +392,7 @@ export default function KitchenDisplayPage() {
                 order.prepTimeMinutes,
                 order.prepStartedAt,
                 nowMs ?? Date.now(),
-                order.status,
+                order.status
               );
 
               return (
@@ -346,7 +408,9 @@ export default function KitchenDisplayPage() {
                         </span>
                         <p className="lg-muted text-xs">
                           Order #{order.orderNumber}
-                          {nowMs ? ` · ${formatElapsed(order.createdAt, nowMs)}` : ""}
+                          {nowMs
+                            ? ` · ${formatElapsed(order.createdAt, nowMs)}`
+                            : ""}
                         </p>
                       </div>
                       <span
@@ -390,13 +454,11 @@ export default function KitchenDisplayPage() {
                               </span>
                             )}
                           </div>
-                          {item.chosenOptions.length > 0 && (
-                            <p className="lg-muted text-xs">
-                              {item.chosenOptions.join(" · ")}
-                            </p>
-                          )}
+
+                          <KitchenOptionBadges options={item.chosenOptions} />
+
                           {item.note && (
-                            <p className="mt-1 text-xs font-semibold text-amber-600 dark:text-amber-200">
+                            <p className="mt-1.5 text-xs font-semibold text-amber-600 dark:text-amber-200">
                               Note: {item.note}
                             </p>
                           )}
@@ -459,7 +521,9 @@ export default function KitchenDisplayPage() {
                       <button
                         type="button"
                         disabled={isBusy}
-                        onClick={() => void handleStatusChange(order, "Preparing")}
+                        onClick={() =>
+                          void handleStatusChange(order, "Preparing")
+                        }
                         className="lg-btn w-full rounded-xl py-2.5 text-sm font-bold disabled:opacity-50"
                       >
                         {isBusy ? "Updating..." : "Start Preparing"}
