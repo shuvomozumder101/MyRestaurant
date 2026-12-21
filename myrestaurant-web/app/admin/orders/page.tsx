@@ -35,6 +35,13 @@ interface StatusStyle {
   bar: string;
 }
 
+interface DayGroup {
+  dayKey: string;
+  label: string;
+  orders: Order[];
+  revenue: number;
+}
+
 function isPosPayment(method?: string): boolean {
   if (!method) return false;
   const upper = method.trim().toUpperCase();
@@ -72,38 +79,68 @@ function getStatusStyles(status: OrderStatus): StatusStyle {
   switch (status) {
     case "Confirmed":
       return {
-        badge: "border-sky-400/30 bg-sky-500/15 text-sky-700 ",
+        badge: "border-sky-400/30 bg-sky-500/15 text-sky-700",
         bar: "bg-sky-400",
       };
     case "Preparing":
       return {
-        badge: "border-amber-400/30 bg-amber-500/15 text-amber-700 ",
+        badge: "border-amber-400/30 bg-amber-500/15 text-amber-700",
         bar: "bg-amber-400",
       };
     case "Ready":
       return {
-        badge: "border-emerald-400/30 bg-emerald-500/15  ",
+        badge: "border-emerald-400/30 bg-emerald-500/15 text-emerald-800",
         bar: "bg-emerald-400",
       };
     case "Served":
       return {
-        badge:
-          "border-indigo-400/30 bg-indigo-500/15 text-indigo-700 ",
+        badge: "border-indigo-400/30 bg-indigo-500/15 text-indigo-700",
         bar: "bg-indigo-400",
       };
     case "Cancelled":
       return {
         badge:
-          "border-rose-400/30 bg-rose-500/15 text-rose-700 dark:text-rose-200",
+          "border-rose-400/30 bg-rose-500/15 text-rose-700 ",
         bar: "bg-rose-400",
       };
     case "Completed":
     default:
       return {
-        badge: "border-slate-400/30 bg-slate-500/15 text-slate-700 ",
+        badge: "border-slate-400/30 bg-slate-500/15 text-slate-700",
         bar: "bg-slate-400",
       };
   }
+}
+
+function getLocalDayKey(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function formatDayLabel(
+  dayKey: string,
+  date: Date,
+  nowMs: number | null,
+): string {
+  const formatted = date.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+
+  if (nowMs === null) return formatted;
+
+  const now = new Date(nowMs);
+  const todayKey = getLocalDayKey(now);
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  const yesterdayKey = getLocalDayKey(yesterday);
+
+  if (dayKey === todayKey) return `Today (${formatted})`;
+  if (dayKey === yesterdayKey) return `Yesterday (${formatted})`;
+  return formatted;
 }
 
 function formatTimeAgo(isoDate: string, nowMs: number | null): string {
@@ -124,6 +161,12 @@ export default function AdminOrdersPage() {
   const [query, setQuery] = useState("");
   const [tableFilter, setTableFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [dayFilter, setDayFilter] = useState<"all" | "today" | "yesterday">(
+    "all",
+  );
+  const [collapsedDays, setCollapsedDays] = useState<Record<string, boolean>>(
+    {},
+  );
   const [printOrder, setPrintOrder] = useState<Order | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -247,7 +290,23 @@ export default function AdminOrdersPage() {
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
+    const todayKey = nowMs !== null ? getLocalDayKey(new Date(nowMs)) : null;
+    const yesterdayKey =
+      nowMs !== null
+        ? (() => {
+            const d = new Date(nowMs);
+            d.setDate(d.getDate() - 1);
+            return getLocalDayKey(d);
+          })()
+        : null;
+
     return orders.filter((o) => {
+      if (dayFilter !== "all" && nowMs !== null) {
+        const dt = new Date(o.createdAt);
+        const key = Number.isNaN(dt.getTime()) ? "" : getLocalDayKey(dt);
+        if (dayFilter === "today" && key !== todayKey) return false;
+        if (dayFilter === "yesterday" && key !== yesterdayKey) return false;
+      }
       if (tableFilter !== "all" && String(o.tableNumber) !== tableFilter) {
         return false;
       }
@@ -265,15 +324,50 @@ export default function AdminOrdersPage() {
         `#${o.tableNumber}` === q
       );
     });
-  }, [orders, tableFilter, statusFilter, query]);
+  }, [orders, dayFilter, tableFilter, statusFilter, query, nowMs]);
+
+  const dayGroups = useMemo<DayGroup[]>(() => {
+    const map = new Map<string, DayGroup>();
+
+    for (const o of filtered) {
+      const dt = new Date(o.createdAt);
+      const valid = !Number.isNaN(dt.getTime());
+      const dayKey = valid ? getLocalDayKey(dt) : "0000-00-00";
+
+      if (!map.has(dayKey)) {
+        map.set(dayKey, {
+          dayKey,
+          label: valid
+            ? formatDayLabel(dayKey, dt, nowMs)
+            : "Unknown date",
+          orders: [],
+          revenue: 0,
+        });
+      }
+
+      const group = map.get(dayKey)!;
+      group.orders.push(o);
+      if (o.status !== "Cancelled") {
+        group.revenue += o.total;
+      }
+    }
+
+    return Array.from(map.values()).sort((a, b) =>
+      b.dayKey.localeCompare(a.dayKey),
+    );
+  }, [filtered, nowMs]);
 
   const hasActiveFilters =
-    query.trim() !== "" || tableFilter !== "all" || statusFilter !== "all";
+    query.trim() !== "" ||
+    tableFilter !== "all" ||
+    statusFilter !== "all" ||
+    dayFilter !== "all";
 
   function handleResetFilters() {
     setQuery("");
     setTableFilter("all");
     setStatusFilter("all");
+    setDayFilter("all");
   }
 
   async function handleStatusChange(order: Order, nextStatus: OrderStatus) {
@@ -348,8 +442,8 @@ export default function AdminOrdersPage() {
             role={error ? "alert" : "status"}
             className={`rounded-2xl border px-4 py-3 text-sm ${
               error
-                ? "border-rose-400/30 bg-rose-500/10 text-rose-700 dark:text-rose-200"
-                : "border-emerald-400/30 bg-emerald-500/10  "
+                ? "border-rose-400/30 bg-rose-500/10 text-rose-700 "
+                : "border-emerald-400/30 bg-emerald-500/10"
             }`}
           >
             <div className="flex items-center justify-between gap-3">
@@ -412,7 +506,7 @@ export default function AdminOrdersPage() {
               }`}
             >
               <div className="flex items-center justify-between">
-                <p className="text-xs font-medium text-slate-500 sm:text-sm">
+                <p className="text-xs font-medium  sm:text-sm">
                   {stat.label}
                 </p>
                 <span className="text-lg" aria-hidden="true">
@@ -426,7 +520,7 @@ export default function AdminOrdersPage() {
           ))}
         </section>
 
-        {/* Search, Table Filter, Live Sync & Status Filter Bar */}
+        {/* Search, Table Filter, Day Filter, Live Sync & Status Filter Bar */}
         <section className="lg-card space-y-4 rounded-3xl p-4 sm:p-5">
           <div className="flex flex-wrap items-center gap-3">
             <div className="relative min-w-[220px] flex-1">
@@ -442,7 +536,7 @@ export default function AdminOrdersPage() {
                   type="button"
                   onClick={() => setQuery("")}
                   aria-label="Clear search"
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-sm font-bold text-slate-700 hover:text-slate-700 dark:hover:text-white"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-sm font-bold text-slate-700 hover:text-slate-900 dark:hover:text-white"
                 >
                   ×
                 </button>
@@ -464,7 +558,7 @@ export default function AdminOrdersPage() {
             </select>
 
             <div className="flex items-center gap-2">
-              <span className="inline-flex items-center gap-2 rounded-full border border-emerald-400/25 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold  ">
+              <span className="inline-flex items-center gap-2 rounded-full border border-emerald-400/25 bg-emerald-500/10 px-3 py-1.5 text-xs font-bold">
                 <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" />
                 Live · 10s
               </span>
@@ -480,7 +574,34 @@ export default function AdminOrdersPage() {
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {(
+                [
+                  ["all", "All days"],
+                  ["today", "Today"],
+                  ["yesterday", "Yesterday"],
+                ] as const
+              ).map(([key, label]) => {
+                const active = dayFilter === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setDayFilter(key)}
+                    aria-pressed={active}
+                    className={`rounded-full border px-3 py-1.5 text-xs font-extrabold transition ${
+                      active
+                        ? "border-slate-900 bg-slate-900 text-white"
+                        : "border-slate-200 bg-white/70 text-slate-700 hover:border-slate-300"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+
+              <span className="mx-1 hidden h-4 w-px bg-slate-300/80 sm:inline-block" />
+
               {(["all", ...STATUSES] as const).map((status) => {
                 const active = statusFilter === status;
                 const count = countsByStatus[status] ?? 0;
@@ -492,8 +613,8 @@ export default function AdminOrdersPage() {
                     aria-pressed={active}
                     className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-bold transition ${
                       active
-                        ? "border-orange-400 bg-orange-500/15 text-orange-600 ring-2 ring-orange-400/20 "
-                        : "border-slate-200 bg-white/50 text-slate-600 hover:border-orange-300 dark:border-white/10 dark:bg-white/5 "
+                        ? "border-orange-400 bg-orange-500/15 text-orange-600 ring-2 ring-orange-400/20"
+                        : "border-slate-200 bg-white/50 text-slate-800 hover:border-orange-300 dark:border-white/10 dark:bg-white/5"
                     }`}
                   >
                     <span>{status === "all" ? "All orders" : status}</span>
@@ -509,7 +630,7 @@ export default function AdminOrdersPage() {
               <button
                 type="button"
                 onClick={handleResetFilters}
-                className="text-xs font-bold text-orange-600 underline hover:text-orange-500 "
+                className="text-xs font-bold text-orange-600 underline hover:text-orange-500"
               >
                 Reset filters
               </button>
@@ -517,7 +638,7 @@ export default function AdminOrdersPage() {
           </div>
         </section>
 
-        {/* Orders List */}
+        {/* Orders List — Day-Wise */}
         {loading ? (
           <div className="grid gap-4 xl:grid-cols-2">
             {[1, 2, 3, 4].map((n) => (
@@ -527,7 +648,7 @@ export default function AdminOrdersPage() {
               />
             ))}
           </div>
-        ) : filtered.length === 0 ? (
+        ) : dayGroups.length === 0 ? (
           <div className="lg-card rounded-3xl border border-dashed p-12 text-center">
             <div className="text-4xl" aria-hidden="true">
               🍽️
@@ -537,10 +658,10 @@ export default function AdminOrdersPage() {
                 ? "No customer orders yet"
                 : "No matching orders"}
             </h3>
-            <p className="mt-1 text-sm text-slate-500 ">
+            <p className="mt-1 text-sm ">
               {orders.length === 0
                 ? "New orders placed by customers will appear here automatically."
-                : "Try clearing your search or switching the table or status filter."}
+                : "Try clearing your search or switching the day, table or status filter."}
             </p>
             {orders.length > 0 && (
               <button
@@ -553,195 +674,375 @@ export default function AdminOrdersPage() {
             )}
           </div>
         ) : (
-          <div className="grid gap-4 xl:grid-cols-2">
-            {filtered.map((o) => {
-              const statusStyle = getStatusStyles(o.status);
-              const nextStatus = getNextStatus(o.status);
-              const key = orderKey(o);
-              const isBusy = busyKey === key;
-              const isPayPending = isTablePaymentPending(o);
-              const posOrder = isPosPayment(o.paymentMethod);
-              const prepTimer =
-                nowMs !== null
-                  ? computePrepTimer(
-                      o.prepMinutes,
-                      o.prepStartedAt,
-                      nowMs,
-                      o.status,
-                    )
-                  : null;
+          <div className="space-y-7">
+            {dayGroups.map((group) => {
+              const isCollapsed = Boolean(collapsedDays[group.dayKey]);
+              const activeOrders = group.orders.filter(
+                (o) => o.status !== "Completed" && o.status !== "Cancelled",
+              );
+              const historyOrders = group.orders.filter(
+                (o) => o.status === "Completed" || o.status === "Cancelled",
+              );
 
               return (
-                <article
-                  key={key}
-                  className={`lg-card relative flex flex-col justify-between overflow-hidden rounded-3xl p-5 shadow-[0_14px_30px_-22px_rgba(15,23,42,0.55)] transition hover:border-white/25 ${
-                    prepTimer?.isOverdue ? "ring-2 ring-rose-400/50" : ""
-                  }`}
-                >
-                  <span
-                    aria-hidden="true"
-                    className={`absolute inset-y-0 left-0 w-1.5 ${
-                      prepTimer?.isOverdue ? "bg-rose-500" : statusStyle.bar
-                    }`}
-                  />
-
-                  <div>
-                    {/* Top Row: Order Identity & Action Buttons */}
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono text-lg font-black tracking-tight">
-                            #{o.orderNumber}
-                          </span>
-                          <span className="rounded-full border border-amber-400/30 bg-amber-400/15 px-3 py-0.5 text-xs font-bold text-amber-700 ">
-                            Table #{o.tableNumber}
-                          </span>
-                          <span
-                            className={`rounded-full border px-3 py-0.5 text-xs font-bold ${statusStyle.badge}`}
-                          >
-                            {o.status}
-                          </span>
-                          {prepTimer && (
-                            <span
-                              className={`rounded-full border px-2.5 py-0.5 font-mono text-xs font-bold ${
-                                prepTimer.isOverdue
-                                  ? "animate-pulse border-rose-400/60 bg-rose-500/15 text-rose-700 dark:text-rose-200"
-                                  : "border-sky-400/30 bg-sky-500/10 text-sky-700 dark:text-sky-200"
-                              }`}
-                            >
-                              {prepTimer.isOverdue
-                                ? `Late ${prepTimer.formatted}`
-                                : `⏱ ${prepTimer.formatted}`}
-                            </span>
-                          )}
-                          {nowMs && (
-                            <span className="text-xs text-slate-500 ">
-                              · {formatTimeAgo(o.createdAt, nowMs)}
-                            </span>
-                          )}
-                        </div>
-
-                        <p className="text-xs text-slate-600 ">
-                          <span className="font-semibold">{o.customerName}</span>{" "}
-                          <span className="text-slate-700">
-                            ({o.customerPhone})
-                          </span>
-                        </p>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span
-                          className={`rounded-full border px-3 py-1 text-xs font-semibold ${
-                            isPayPending
-                              ? "border-amber-400/30 bg-amber-500/10 text-amber-700 "
-                              : "border-white/15 bg-white/10"
-                          }`}
-                        >
-                          {o.paymentMethod} · {o.paymentStatus}
-                        </span>
-
-                        {isPayPending && o.status !== "Cancelled" && (
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => void handleMarkTablePaid(o)}
-                            className="lg-btn rounded-xl px-3.5 py-1.5 text-xs font-bold disabled:opacity-50"
-                          >
-                            {isBusy
-                              ? "Updating..."
-                              : posOrder
-                                ? "✓ Mark POS Paid"
-                                : "✓ Mark Cash Paid"}
-                          </button>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={() => triggerTwoCopyPrint(o)}
-                          className="lg-btn lg-btn-ghost rounded-xl px-3.5 py-1.5 text-xs font-bold"
-                        >
-                          🖨️ Print 2 Copies
-                        </button>
-                      </div>
+                <section key={group.dayKey} className="space-y-3.5">
+                  <div className="sticky top-2 z-10 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/80 bg-white/80 px-4 py-2.5 shadow-sm backdrop-blur-xl">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <h2 className="text-sm font-black tracking-tight text-slate-900 sm:text-base">
+                        {group.label}
+                      </h2>
+                      <span className="rounded-full bg-orange-500/15 px-2.5 py-0.5 text-[11px] font-bold text-orange-800">
+                        {group.orders.length}{" "}
+                        {group.orders.length === 1 ? "order" : "orders"}
+                      </span>
                     </div>
 
-                    {/* Middle Row: Ordered Items */}
-                    <div className="my-4 divide-y divide-slate-200/60 rounded-2xl border border-slate-200/60 bg-slate-50/60 px-4 py-1.5 text-sm dark:divide-white/10 dark:border-white/10 dark:bg-white/[0.03]">
-                      {o.items.map((it, idx) => (
-                        <div
-                          key={`${key}-${it.id}-${idx}`}
-                          className="flex items-start justify-between gap-3 py-2"
-                        >
-                          <div className="min-w-0">
-                            <span className="font-bold text-orange-600 ">
-                              {it.quantity}×
-                            </span>{" "}
-                            <span className="font-medium">{it.name}</span>
-                            {it.chosenOptions.length > 0 && (
-                              <p className="mt-0.5 text-xs text-slate-500 ">
-                                {it.chosenOptions.join(", ")}
-                              </p>
-                            )}
-                          </div>
-                          <span className="shrink-0 font-semibold">
-                            {formatBDT(it.unitPrice * it.quantity)}
-                          </span>
-                        </div>
-                      ))}
+                    <div className="flex items-center gap-2.5">
+                      <span className="rounded-full bg-emerald-500/15 px-3 py-0.5 text-xs font-extrabold text-emerald-900">
+                        {formatBDT(group.revenue)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCollapsedDays((prev) => ({
+                            ...prev,
+                            [group.dayKey]: !prev[group.dayKey],
+                          }))
+                        }
+                        className="rounded-xl border border-slate-200/80 bg-white/90 px-3 py-1 text-xs font-bold text-slate-700 transition hover:bg-white"
+                      >
+                        {isCollapsed ? "Show ▸" : "Hide ▾"}
+                      </button>
                     </div>
                   </div>
 
-                  {/* Bottom Row: Totals & Status Controls */}
-                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                    <div className="space-y-0.5">
-                      <p className="text-base font-black">
-                        Total: {formatBDT(o.total)}
-                      </p>
-                      <p className="text-xs text-slate-500 ">
-                        Subtotal {formatBDT(o.subtotal)}
-                        {o.tax > 0 ? ` · Tax ${formatBDT(o.tax)}` : ""}
-                        {o.serviceCharge > 0
-                          ? ` · Service ${formatBDT(o.serviceCharge)}`
-                          : ""}
-                        {o.discount > 0
-                          ? ` · Discount -${formatBDT(o.discount)}`
-                          : ""}
-                      </p>
-                    </div>
+                  {!isCollapsed && (
+                    <div className="space-y-4">
+                      {/* Active / Live Orders — Full Size Cards */}
+                      {activeOrders.length > 0 && (
+                        <div className="grid gap-4 xl:grid-cols-2">
+                          {activeOrders.map((o) => {
+                            const statusStyle = getStatusStyles(o.status);
+                            const nextStatus = getNextStatus(o.status);
+                            const key = orderKey(o);
+                            const isBusy = busyKey === key;
+                            const isPayPending = isTablePaymentPending(o);
+                            const posOrder = isPosPayment(o.paymentMethod);
+                            const prepTimer =
+                              nowMs !== null
+                                ? computePrepTimer(
+                                    o.prepMinutes,
+                                    o.prepStartedAt,
+                                    nowMs,
+                                    o.status,
+                                  )
+                                : null;
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      {nextStatus && (
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => void handleStatusChange(o, nextStatus)}
-                          className="rounded-xl border border-emerald-400/30 bg-emerald-500/15 px-3.5 py-2 text-xs font-bold  transition hover:bg-emerald-500/25 disabled:opacity-50 "
-                        >
-                          Move to {nextStatus} →
-                        </button>
+                            return (
+                              <article
+                                key={key}
+                                className={`lg-card relative flex flex-col justify-between overflow-hidden rounded-3xl p-5 shadow-[0_14px_30px_-22px_rgba(15,23,42,0.55)] transition hover:border-white/25 ${
+                                  prepTimer?.isOverdue
+                                    ? "ring-2 ring-rose-400/50"
+                                    : ""
+                                }`}
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className={`absolute inset-y-0 left-0 w-1.5 ${
+                                    prepTimer?.isOverdue
+                                      ? "bg-rose-500"
+                                      : statusStyle.bar
+                                  }`}
+                                />
+
+                                <div>
+                                  <div className="flex flex-wrap items-start justify-between gap-3">
+                                    <div className="space-y-1">
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <span className="font-mono text-lg font-black tracking-tight">
+                                          #{o.orderNumber}
+                                        </span>
+                                        <span className="rounded-full border border-amber-400/30 bg-amber-400/15 px-3 py-0.5 text-xs font-bold text-amber-700">
+                                          Table #{o.tableNumber}
+                                        </span>
+                                        <span
+                                          className={`rounded-full border px-3 py-0.5 text-xs font-bold ${statusStyle.badge}`}
+                                        >
+                                          {o.status}
+                                        </span>
+                                        {prepTimer && (
+                                          <span
+                                            className={`rounded-full border px-2.5 py-0.5 font-mono text-xs font-bold ${
+                                              prepTimer.isOverdue
+                                                ? "animate-pulse border-rose-400/60 bg-rose-500/15 text-rose-700 "
+                                                : "border-sky-400/30 bg-sky-500/10 text-sky-700 dark:text-sky-200"
+                                            }`}
+                                          >
+                                            {prepTimer.isOverdue
+                                              ? `Late ${prepTimer.formatted}`
+                                              : `⏱ ${prepTimer.formatted}`}
+                                          </span>
+                                        )}
+                                        {nowMs && (
+                                          <span className="text-xs ">
+                                            · {formatTimeAgo(o.createdAt, nowMs)}
+                                          </span>
+                                        )}
+                                      </div>
+
+                                      <p className="text-xs text-slate-800">
+                                        <span className="font-bold text-slate-700">
+                                          {o.customerName}
+                                        </span>{" "}
+                                        <span className="font-bold text-slate-500">
+                                          ({o.customerPhone})
+                                        </span>
+                                      </p>
+                                    </div>
+
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span
+                                        className={`rounded-full border px-3 py-1 text-xs font-bold ${
+                                          isPayPending
+                                            ? "border-amber-400/30 bg-amber-500/10 text-amber-700"
+                                            : "border-white/15 bg-white/10"
+                                        }`}
+                                      >
+                                        {o.paymentMethod} · {o.paymentStatus}
+                                      </span>
+
+                                      {isPayPending &&
+                                        o.status !== "Cancelled" && (
+                                          <button
+                                            type="button"
+                                            disabled={isBusy}
+                                            onClick={() =>
+                                              void handleMarkTablePaid(o)
+                                            }
+                                            className="lg-btn rounded-xl px-3.5 py-1.5 text-xs font-bold disabled:opacity-50"
+                                          >
+                                            {isBusy
+                                              ? "Updating..."
+                                              : posOrder
+                                                ? "✓ Mark POS Paid"
+                                                : "✓ Mark Cash Paid"}
+                                          </button>
+                                        )}
+
+                                      <button
+                                        type="button"
+                                        onClick={() => triggerTwoCopyPrint(o)}
+                                        className="lg-btn lg-btn-ghost rounded-xl px-3.5 py-1.5 text-xs font-bold"
+                                      >
+                                        🖨️ Print 2 Copies
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  <div className="my-4 divide-y divide-slate-200/60 rounded-2xl border border-slate-200/60 bg-slate-50/60 px-4 py-1.5 text-sm dark:divide-white/10 dark:border-white/10 dark:bg-white/[0.03]">
+                                    {o.items.map((it, idx) => (
+                                      <div
+                                        key={`${key}-${it.id}-${idx}`}
+                                        className="flex items-start justify-between gap-3 py-2"
+                                      >
+                                        <div className="min-w-0">
+                                          <span className="font-bold text-orange-600">
+                                            {it.quantity}×
+                                          </span>{" "}
+                                          <span className="font-medium">
+                                            {it.name}
+                                          </span>
+                                          {it.chosenOptions.length > 0 && (
+                                            <p className="mt-0.5 text-xs ">
+                                              {it.chosenOptions.join(", ")}
+                                            </p>
+                                          )}
+                                        </div>
+                                        <span className="shrink-0 font-bold">
+                                          {formatBDT(it.unitPrice * it.quantity)}
+                                        </span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+
+                                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                                  <div className="space-y-0.5">
+                                    <p className="text-base font-black">
+                                      Total: {formatBDT(o.total)}
+                                    </p>
+                                    <p className="text-xs ">
+                                      Subtotal {formatBDT(o.subtotal)}
+                                      {o.tax > 0
+                                        ? ` · Tax ${formatBDT(o.tax)}`
+                                        : ""}
+                                      {o.serviceCharge > 0
+                                        ? ` · Service ${formatBDT(o.serviceCharge)}`
+                                        : ""}
+                                      {o.discount > 0
+                                        ? ` · Discount -${formatBDT(o.discount)}`
+                                        : ""}
+                                    </p>
+                                  </div>
+
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    {nextStatus && (
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={() =>
+                                          void handleStatusChange(o, nextStatus)
+                                        }
+                                        className="rounded-xl border border-emerald-400/30 bg-emerald-500/15 px-3.5 py-2 text-xs font-bold transition hover:bg-emerald-500/25 disabled:opacity-50"
+                                      >
+                                        Move to {nextStatus} →
+                                      </button>
+                                    )}
+
+                                    <select
+                                      aria-label={`Status for order #${o.orderNumber}`}
+                                      value={o.status}
+                                      disabled={isBusy}
+                                      onChange={(e) =>
+                                        void handleStatusChange(
+                                          o,
+                                          e.target.value as OrderStatus,
+                                        )
+                                      }
+                                      className="lg-input w-40 py-2 text-xs font-bold"
+                                    >
+                                      {STATUSES.map((s) => (
+                                        <option key={s} value={s}>
+                                          {s}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                </div>
+                              </article>
+                            );
+                          })}
+                        </div>
                       )}
 
-                      <select
-                        aria-label={`Status for order #${o.orderNumber}`}
-                        value={o.status}
-                        disabled={isBusy}
-                        onChange={(e) =>
-                          void handleStatusChange(
-                            o,
-                            e.target.value as OrderStatus,
-                          )
-                        }
-                        className="lg-input w-40 py-2 text-xs font-bold"
-                      >
-                        {STATUSES.map((s) => (
-                          <option key={s} value={s}>
-                            {s}
-                          </option>
-                        ))}
-                      </select>
+                      {/* Completed / Cancelled Orders — Compact Cards */}
+                      {historyOrders.length > 0 && (
+                      <div className="grid gap-3 md:grid-cols-2">
+                        {historyOrders.map((o) => {
+                          const statusStyle = getStatusStyles(o.status);
+                          const key = orderKey(o);
+                          const isBusy = busyKey === key;
+                        
+                          return (
+                            <article
+                              key={key}
+                              className="lg-card relative flex flex-col justify-between gap-2.5 overflow-hidden rounded-2xl p-4 shadow-sm"
+                            >
+                              <span
+                                aria-hidden="true"
+                                className={`absolute inset-y-0 left-0 w-1 ${statusStyle.bar}`}
+                              />
+
+                              <div className="flex flex-wrap items-start justify-between gap-2">
+                                <div className="space-y-0.5">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="font-mono text-sm font-black text-slate-900">
+                                      #{o.orderNumber}
+                                    </span>
+                                    <span className="rounded-full border border-amber-400/30 bg-amber-400/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
+                                      Table #{o.tableNumber}
+                                    </span>
+                                    <span
+                                      className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${statusStyle.badge}`}
+                                    >
+                                      {o.status}
+                                    </span>
+                                    {nowMs && (
+                                      <span className="text-[11px] ">
+                                        · {formatTimeAgo(o.createdAt, nowMs)}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="text-[12px] text-slate-800">
+                                    <span className="font-bold">{o.customerName}</span>{" "}
+                                    <span className="font-bold">({o.customerPhone})</span>
+                                  </p>
+                                </div>
+                                  
+                                <span className="rounded-full border border-slate-200/80 bg-white/75 px-2.5 py-0.5 text-[11px] font-bold text-slate-700">
+                                  {o.paymentMethod} · {o.paymentStatus}
+                                </span>
+                              </div>
+                                  
+                              <div className="rounded-xl border border-slate-200/60 bg-slate-50/60 px-3 py-2 text-xs dark:border-white/10 dark:bg-white/[0.03]">
+                                {o.items.map((it, idx) => (
+                                  <div
+                                    key={`${key}-${it.id}-${idx}`}
+                                    className="flex items-center justify-between gap-2 py-0.5"
+                                  >
+                                    <span className="truncate">
+                                      <span className="font-bold text-orange-600">
+                                        {it.quantity}×
+                                      </span>{" "}
+                                      <span className="font-medium">{it.name}</span>
+                                      {it.chosenOptions.length > 0 && (
+                                        <span className="ml-1 text-[11px] ">
+                                          ({it.chosenOptions.join(", ")})
+                                        </span>
+                                      )}
+                                    </span>
+                                    <span className="shrink-0 text-[11px] font-bold">
+                                      {formatBDT(it.unitPrice * it.quantity)}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                              
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                                <div className="text-xs">
+                                  <span className="font-black text-slate-900">
+                                    Total: {formatBDT(o.total)}
+                                  </span>
+                                  <span className="ml-2 text-[12px]">
+                                    Sub {formatBDT(o.subtotal)}
+                                  </span>
+                                </div>
+                              
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => triggerTwoCopyPrint(o)}
+                                    className="lg-btn lg-btn-ghost rounded-xl px-3 py-1.5 text-[11px] font-bold"
+                                  >
+                                    🖨️ Print 2 Copies
+                                  </button>
+                              
+                                  <select
+                                    aria-label={`Status for order #${o.orderNumber}`}
+                                    value={o.status}
+                                    disabled={isBusy}
+                                    onChange={(e) =>
+                                      void handleStatusChange(o, e.target.value as OrderStatus)
+                                    }
+                                    className="lg-input w-32 rounded-xl py-1.5 text-[11px] font-bold"
+                                  >
+                                    {STATUSES.map((s) => (
+                                      <option key={s} value={s}>
+                                        {s}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                              </div>
+                            </article>
+                          );
+                        })}
+                      </div>
+                    )}
                     </div>
-                  </div>
-                </article>
+                  )}
+                </section>
               );
             })}
           </div>

@@ -53,8 +53,23 @@ function sortSpiceValues(values: OptionValue[]) {
   });
 }
 
+function getEffectivePrice(item: FoodItem) {
+  const base = Number(item.basePrice) || 0;
+  const discount = Number(item.discountPrice) || 0;
+  const hasOffer = discount > 0 && discount < base;
+  const percentOff = hasOffer
+    ? Math.round(((base - discount) / base) * 100)
+    : 0;
+  return {
+    base,
+    price: hasOffer ? discount : base,
+    hasOffer,
+    percentOff,
+  };
+}
+
 function priceFor(item: FoodItem, sel: Selections) {
-  let price = Number(item.basePrice) || 0;
+  let price = getEffectivePrice(item).price;
   (item.optionGroups || []).forEach((g, gi) => {
     if (isSpiceGroup(g)) return;
     (sel[gi] || []).forEach((label) => {
@@ -66,16 +81,23 @@ function priceFor(item: FoodItem, sel: Selections) {
 }
 
 function startPrice(item: FoodItem) {
-  let price = Number(item.basePrice) || 0;
+  const offer = getEffectivePrice(item);
+  let extraMin = 0;
   let varies = false;
   (item.optionGroups || []).forEach((g) => {
     if (!g.required || g.multiSelect || isSpiceGroup(g)) return;
     const extras = (g.values || []).map((v) => Number(v.extraPrice) || 0);
     if (extras.length === 0) return;
-    price += Math.min(...extras);
+    extraMin += Math.min(...extras);
     if (Math.max(...extras) !== Math.min(...extras)) varies = true;
   });
-  return { price, varies };
+  return {
+    price: offer.price + extraMin,
+    originalPrice: offer.base + extraMin,
+    hasOffer: offer.hasOffer,
+    percentOff: offer.percentOff,
+    varies,
+  };
 }
 
 function cloneSelections(sel: Selections): Selections {
@@ -104,7 +126,7 @@ function SpiceLevelBar({
     <div className="space-y-2.5 rounded-2xl border border-white/85 bg-white/75 p-3.5 backdrop-blur-md">
       <div className="flex items-center justify-between text-xs font-bold text-slate-800">
         <span>🌶️ Spice level</span>
-        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold text-slate-600">
+        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold font-bold">
           One only
         </span>
       </div>
@@ -143,7 +165,7 @@ function SpiceLevelBar({
         })}
       </div>
 
-      <div className="flex justify-between px-0.5 text-[11px] font-semibold text-slate-500">
+      <div className="flex justify-between px-0.5 text-[11px] font-semibold font-bold">
         {sortedValues.map((v, idx) => (
           <span
             key={v.id ?? `${v.label}-${idx}`}
@@ -154,7 +176,7 @@ function SpiceLevelBar({
         ))}
       </div>
 
-      <div className="flex items-center justify-between pt-0.5 text-[11px] font-medium text-slate-500">
+      <div className="flex items-center justify-between pt-0.5 text-[11px] font-medium font-bold">
         <span>Mild</span>
         <span>Hot</span>
       </div>
@@ -269,7 +291,7 @@ function SoftGlassItemCard({
               )}
             </div>
             {item.description && (
-              <p className="mt-2 line-clamp-5 text-xs leading-relaxed text-slate-500">
+              <p className="mt-2 line-clamp-5 text-xs leading-relaxed font-bold">
                 {item.description}
               </p>
             )}
@@ -290,14 +312,26 @@ function SoftGlassItemCard({
         </div>
 
         <div className="mt-4 flex items-center justify-between gap-3">
-          <p className="text-lg font-black leading-none text-slate-900 tabular-nums">
-            {start.varies ? (
-              <span className="mr-1.5 text-xs font-semibold text-slate-500">
-                From
-              </span>
-            ) : null}
-            {formatBDT(start.price)}
-          </p>
+          <div className="min-w-0">
+            {start.hasOffer && (
+              <div className="mb-1 flex items-center gap-1.5">
+                <span className="text-xs font-semibold text-slate-400 line-through tabular-nums">
+                  {formatBDT(start.originalPrice)}
+                </span>
+                <span className="rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-extrabold text-rose-600">
+                  -{start.percentOff}% OFF
+                </span>
+              </div>
+            )}
+            <p className="text-lg font-black leading-none text-slate-900 tabular-nums">
+              {start.varies ? (
+                <span className="mr-1.5 text-xs font-semibold font-bold">
+                  From
+                </span>
+              ) : null}
+              {formatBDT(start.price)}
+            </p>
+          </div>
 
           <button
             type="button"
@@ -338,7 +372,7 @@ function CategoryScrollSection({
           <h2 className="text-base font-extrabold tracking-tight text-slate-900">
             {section.name}
           </h2>
-          <span className="rounded-full border border-white/80 bg-white/75 px-2.5 py-0.5 text-[11px] font-bold text-slate-600 tabular-nums">
+          <span className="rounded-full border border-white/80 bg-white/75 px-2.5 py-0.5 text-[11px] font-bold font-bold tabular-nums">
             {section.items.length} items
           </span>
         </div>
@@ -803,9 +837,7 @@ function MenuContent() {
         }
         .dash-modal {
           width: min(560px, 100%);
-          max-height: min(88vh, 780px);
-          background: linear-gradient(145deg, rgba(249,235,212,0.92), rgba(243,247,250,0.86));
-          backdrop-filter: blur(26px) saturate(160%);
+          max-height: min(88vh, 780px);          
           -webkit-backdrop-filter: blur(26px) saturate(160%);
           border: 1px solid rgba(255,255,255,0.95);
           box-shadow:
@@ -831,7 +863,7 @@ function MenuContent() {
               <h1 className="truncate text-base font-extrabold tracking-tight text-slate-900">
                 MyRestaurant
               </h1>
-              <p className="text-[11px] font-medium text-slate-500">
+              <p className="text-[11px] font-medium font-bold">
                 Order from your table
               </p>
             </div>
@@ -853,7 +885,7 @@ function MenuContent() {
                 🪑 Table {table}
               </span>
             ) : (
-              <span className="inline-flex shrink-0 items-center rounded-full border border-white/85 bg-white/80 px-3 py-1 text-xs font-bold text-slate-600">
+              <span className="inline-flex shrink-0 items-center rounded-full border border-white/85 bg-white/80 px-3 py-1 text-xs font-bold font-bold">
                 No table
               </span>
             )}
@@ -891,7 +923,7 @@ function MenuContent() {
                 type="button"
                 onClick={() => setSearch("")}
                 aria-label="Clear search"
-                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full px-1.5 py-0.5 text-[11px] text-slate-500 hover:bg-slate-200/70"
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full px-1.5 py-0.5 text-[11px] font-bold hover:bg-slate-200/70"
               >
                 ✕
               </button>
@@ -1061,8 +1093,20 @@ function MenuContent() {
                           }`}
                         />
                       </div>
-                      <p className="text-[11px] text-slate-600">
-                        Base {formatBDT(Number(activeItem.basePrice) || 0)}
+                      <p className="text-[12px] font-bold">
+                        {(() => {
+                          const offer = getEffectivePrice(activeItem);
+                          return offer.hasOffer ? (
+                            <>
+                              Offer {formatBDT(offer.price)}{" "}
+                              <span className="line-through">
+                                {formatBDT(offer.base)}
+                              </span>
+                            </>
+                          ) : (
+                            <>Base {formatBDT(offer.base)}</>
+                          );
+                        })()}
                       </p>
                     </div>
                   </div>
@@ -1084,7 +1128,7 @@ function MenuContent() {
                           <span className="text-xs font-extrabold text-slate-800">
                             Pick size for each {activeItem.name}
                           </span>
-                          <p className="text-[10px] text-slate-500">
+                          <p className="text-[10px] font-bold">
                             Tap #1, #2, #3 below to set different sizes
                           </p>
                         </div>
@@ -1157,7 +1201,7 @@ function MenuContent() {
                             {g.name}
                             {isMultiUnit ? ` (for #${activeUnitIdx + 1})` : ""}
                           </span>
-                          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold text-slate-600">
+                          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold font-bold">
                             {g.required
                               ? "Required"
                               : g.multiSelect
@@ -1230,7 +1274,7 @@ function MenuContent() {
 
                 <div className="relative z-10 border-t border-white/75 bg-white/75 px-4 py-3 backdrop-blur-md">
                   {isMultiUnit && unitPrices.length > 1 && (
-                    <p className="mb-2.5 text-center text-xs font-bold text-slate-600 tabular-nums">
+                    <p className="mb-2.5 text-center text-xs font-bold font-bold tabular-nums">
                       {unitPrices.map((p) => formatBDT(p)).join(" + ")} ={" "}
                       <span className="font-black text-slate-900">
                         {formatBDT(totalModalPrice)}
@@ -1287,7 +1331,7 @@ function MenuContent() {
                     <h2 className="text-sm font-extrabold text-slate-900">
                       Your order {table > 0 ? `· Table ${table}` : ""}
                     </h2>
-                    <p className="text-[11px] text-slate-500">
+                    <p className="text-[11px] font-bold">
                       {cartCount} item{cartCount === 1 ? "" : "s"}
                     </p>
                   </div>
@@ -1303,7 +1347,7 @@ function MenuContent() {
 
                 <div className="flex-1 space-y-2.5 overflow-y-auto p-4">
                   {cart.length === 0 ? (
-                    <p className="py-8 text-center text-xs font-semibold text-slate-500">
+                    <p className="py-8 text-center text-xs font-semibold font-bold">
                       No items in your order yet.
                     </p>
                   ) : (
@@ -1317,7 +1361,7 @@ function MenuContent() {
                             {line.name}
                           </p>
                           {line.options.length > 0 && (
-                            <p className="mt-0.5 text-[11px] text-slate-600">
+                            <p className="mt-0.5 text-[14px] font-bold">
                               {line.options
                                 .map(
                                   (o) => `${o.group}: ${o.labels.join(", ")}`
@@ -1326,7 +1370,7 @@ function MenuContent() {
                             </p>
                           )}
                           {line.note && (
-                            <p className="mt-0.5 text-[10px] italic text-slate-500">
+                            <p className="mt-0.5 text-[10px] italic font-bold">
                               Note: {line.note}
                             </p>
                           )}
@@ -1345,7 +1389,7 @@ function MenuContent() {
 
                 <div className="flex items-center justify-between gap-3 border-t border-white/75 bg-white/70 px-4 py-3 backdrop-blur-md">
                   <div>
-                    <p className="text-[11px] font-semibold text-slate-500">
+                    <p className="text-[11px] font-semibold font-bold">
                       Total
                     </p>
                     <p className="text-base font-black text-slate-900 tabular-nums">
@@ -1357,7 +1401,7 @@ function MenuContent() {
                       <button
                         type="button"
                         onClick={() => setCart([])}
-                        className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50"
+                        className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold font-bold hover:bg-slate-50"
                       >
                         Clear
                       </button>

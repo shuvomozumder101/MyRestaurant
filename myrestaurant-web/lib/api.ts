@@ -58,6 +58,7 @@ export type FoodItem = {
   isVeg: boolean;
   available: boolean;
   optionGroups: OptionGroup[];
+  discountPrice?: number | null;
 };
 
 export type RestaurantTable = {

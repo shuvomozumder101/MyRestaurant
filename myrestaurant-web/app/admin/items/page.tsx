@@ -427,6 +427,11 @@ function FoodItemsContent() {
         })),
       }))
     );
+    const offer =
+    item.discountPrice ??
+      (item as { discount_price?: number | null }).discount_price ??
+      null;
+      setDiscountPrice(offer != null ? String(offer) : "");
     setError("");
     setFormOpen(true);
   }
@@ -548,10 +553,10 @@ function FoodItemsContent() {
       if (Number.isNaN(parsed) || parsed < 0) {
         return setError("Enter a valid discount price.");
       }
-      if (parsed >= baseNum) {
+      if (parsed > 0 && parsed >= baseNum) {
         return setError("Discount price must be lower than base price.");
       }
-      discountNum = parsed;
+      discountNum = parsed > 0 ? parsed : null;
     }
 
     const namedGroups = optionGroups.filter((g) => g.name.trim());
@@ -976,42 +981,56 @@ function FoodItemsContent() {
           createPortal(
             <div className="fi-root">
               <div
-                className="fi-backdrop"
+                className="fi-backdrop bg-slate-950/30 backdrop-blur-md"
                 onMouseDown={(e) => {
                   if (e.target === e.currentTarget && !saving) setFormOpen(false);
                 }}
               >
                 <form
                   onSubmit={handleSubmit}
-                  className="fi-modal lg-card"
+                  style={{
+                    colorScheme: "light",
+                    background:
+                      "radial-gradient(circle at 12% 8%, rgba(148, 144, 138, 0.52), transparent 100%), radial-gradient(circle at 90% 18%, rgba(191, 227, 255, 0.72), transparent 48%), radial-gradient(circle at 50% 100%, rgba(254, 205, 155, 0.52), transparent 55%), linear-gradient(145deg, rgba(255, 252, 247, 0.92), rgba(244, 248, 252, 0.88))",
+                    boxShadow:
+                      "inset 0 1.5px 0 rgba(255, 255, 255, 0.98), inset 0 -1px 0 rgba(255, 255, 255, 0.55), 0 32px 80px -24px rgba(15, 23, 42, 0.38)",
+                  }}
+                  className="fi-modal lg-card relative flex max-h-[90dvh] flex-col overflow-hidden rounded-[30px] border border-white/90 text-slate-900 backdrop-blur-2xl backdrop-saturate-150"
                   role="dialog"
                   aria-modal="true"
                   aria-label={editId ? "Edit food item" : "Add food item"}
                 >
-                  <div className="fi-modal-head">
-                    <div>
-                      <h2 className="text-lg font-bold tracking-tight">
-                        {editId ? "Edit food item" : "Add food item"}
-                      </h2>
-                      <p className="lg-muted text-xs">
-                        Details, photo and optional choices like size or extras
+                  {/* Liquid glass ambient blobs */}
+                  <div className="pointer-events-none absolute -left-16 -top-16 h-48 w-48 rounded-full bg-orange-300/35 blur-3xl" />
+                  <div className="pointer-events-none absolute -right-14 top-1/3 h-52 w-52 rounded-full bg-sky-300/30 blur-3xl" />
+
+                  {/* Modal Header */}
+                  <div                    
+                    className="fi-modal-head relative z-10 flex items-start justify-between gap-4 border-b border-white/85 px-5 py-4 backdrop-blur-xl"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <h2 className="text-lg font-extrabold tracking-tight text-slate-950">
+                          {editId ? "Edit food item" : "Add food item"}
+                        </h2>
+                        <span className="rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-900">
+                          {completionPercent}% complete
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-xs font-medium text-slate-600">
+                        Details, photo, pricing and optional choices like size or spice
                       </p>
-                      <div className="mt-3 max-w-xs">
-                        <div className="mb-1 flex items-center justify-between text-[11px] font-medium ">
-                          <span>Form completion</span>
-                          <span>{completionPercent}%</span>
-                        </div>
-                        <div className="h-2 overflow-hidden rounded-full bg-slate-200">
-                          <div
-                            className="h-full rounded-full bg-emerald-500 transition-all"
-                            style={{ width: `${completionPercent}%` }}
-                          />
-                        </div>
+                      <div className="mt-2.5 h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-slate-900/10 ring-1 ring-white/80">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-emerald-500 via-teal-500 to-orange-500 transition-all duration-300"
+                          style={{ width: `${completionPercent}%` }}
+                        />
                       </div>
                     </div>
+
                     <button
                       type="button"
-                      className="lg-btn lg-btn-ghost fi-sm"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-slate-300/70 bg-white/90 text-sm font-bold text-slate-800 shadow-xs transition hover:bg-white hover:text-slate-950"
                       onClick={() => setFormOpen(false)}
                       disabled={saving}
                       aria-label="Close"
@@ -1020,7 +1039,8 @@ function FoodItemsContent() {
                     </button>
                   </div>
 
-                  <div className="fi-modal-body">
+                  {/* Modal Body */}
+                  <div className="fi-modal-body relative z-10 flex-1 space-y-4 overflow-y-auto px-5 py-4 text-slate-900">
                     {error && (
                       <div className="fi-toast fi-toast-error" role="alert">
                         <span>{error}</span>
@@ -1034,15 +1054,55 @@ function FoodItemsContent() {
                       </div>
                     )}
 
-                    <div className="fi-section space-y-4">
-                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                    {/* Basic Details */}
+                    <div
+                      style={{                       
+                        boxShadow:
+                          "inset 0 1px 0 rgba(255, 255, 255, 0.96), 0 10px 26px -18px rgba(15, 23, 42, 0.22)",
+                      }}
+                      className="space-y-4 rounded-[24px] border border-white/90 p-4 backdrop-blur-xl"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
+                          Basic details
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            className={`rounded-full px-3 py-1 text-[11px] font-bold transition ${
+                              itemType === "food"
+                                ? "bg-orange-600 text-white shadow-[0_6px_14px_-6px_rgba(234,88,12,0.85)]"
+                                : "border border-slate-300/70 bg-white/85 text-slate-800 hover:bg-white"
+                            }`}
+                            onClick={() => setItemType("food")}
+                          >
+                            🍕 Food
+                          </button>
+                          <button
+                            type="button"
+                            className={`rounded-full px-3 py-1 text-[11px] font-bold transition ${
+                              itemType === "juice"
+                                ? "bg-orange-600 text-white shadow-[0_6px_14px_-6px_rgba(234,88,12,0.85)]"
+                                : "border border-slate-300/70 bg-white/85 text-slate-800 hover:bg-white"
+                            }`}
+                            onClick={() => setItemType("juice")}
+                          >
+                            🥤 Drink
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
                         <div>
-                          <label className="fi-label" htmlFor="fi-category">
+                          <label
+                            className="fi-label !text-slate-700"
+                            htmlFor="fi-category"
+                          >
                             Category
                           </label>
                           <select
                             id="fi-category"
-                            className="lg-input"
+                            className="lg-input rounded-xl !border-slate-300/80 !bg-white/95 !text-slate-900"
                             value={categoryId}
                             onChange={(e) =>
                               setCategoryId(Number(e.target.value))
@@ -1058,12 +1118,15 @@ function FoodItemsContent() {
                         </div>
 
                         <div>
-                          <label className="fi-label" htmlFor="fi-price">
+                          <label
+                            className="fi-label !text-slate-700"
+                            htmlFor="fi-price"
+                          >
                             Base price (৳)
                           </label>
                           <input
                             id="fi-price"
-                            className="lg-input"
+                            className="lg-input rounded-xl !border-slate-300/80 !bg-white/95 !text-slate-900 placeholder:!text-slate-500"
                             type="number"
                             inputMode="decimal"
                             step="0.01"
@@ -1073,19 +1136,22 @@ function FoodItemsContent() {
                             onChange={(e) => setBasePrice(e.target.value)}
                           />
                           {hasSizeGroup && (
-                            <p className="lg-muted mt-1 text-[11px]">
+                            <p className="mt-1 text-[11px] font-medium text-slate-600">
                               Smallest size uses {formatBDT(baseNumber)}.
                             </p>
                           )}
                         </div>
 
                         <div>
-                          <label className="fi-label" htmlFor="fi-discount">
+                          <label
+                            className="fi-label !text-slate-700"
+                            htmlFor="fi-discount"
+                          >
                             Offer price (৳)
                           </label>
                           <input
                             id="fi-discount"
-                            className="lg-input"
+                            className="lg-input rounded-xl !border-slate-300/80 !bg-white/95 !text-slate-900 placeholder:!text-slate-500"
                             type="number"
                             inputMode="decimal"
                             step="0.01"
@@ -1097,14 +1163,17 @@ function FoodItemsContent() {
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
                         <div className="sm:col-span-2">
-                          <label className="fi-label" htmlFor="fi-name">
+                          <label
+                            className="fi-label !text-slate-700"
+                            htmlFor="fi-name"
+                          >
                             Item name
                           </label>
                           <input
                             id="fi-name"
-                            className="lg-input"
+                            className="lg-input rounded-xl !border-slate-300/80 !bg-white/95 !text-slate-900 placeholder:!text-slate-500"
                             placeholder={
                               itemType === "juice"
                                 ? "e.g. Mango Juice"
@@ -1116,12 +1185,15 @@ function FoodItemsContent() {
                         </div>
 
                         <div>
-                          <label className="fi-label" htmlFor="fi-badge">
+                          <label
+                            className="fi-label !text-slate-700"
+                            htmlFor="fi-badge"
+                          >
                             Menu badge
                           </label>
                           <select
                             id="fi-badge"
-                            className="lg-input"
+                            className="lg-input rounded-xl !border-slate-300/80 !bg-white/95 !text-slate-900"
                             value={badge}
                             onChange={(e) => setBadge(e.target.value as ItemBadge)}
                           >
@@ -1134,104 +1206,120 @@ function FoodItemsContent() {
                       </div>
 
                       <div>
-                        <label className="fi-label" htmlFor="fi-desc">
+                        <label
+                          className="fi-label !text-slate-700"
+                          htmlFor="fi-desc"
+                        >
                           Description
                         </label>
                         <textarea
                           id="fi-desc"
-                          className="lg-input"
+                          rows={2}
+                          className="lg-input rounded-xl !border-slate-300/80 !bg-white/95 !text-slate-900 placeholder:!text-slate-500"
                           placeholder="Short description for customers..."
                           value={description}
                           onChange={(e) => setDescription(e.target.value)}
                         />
                       </div>
 
-                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                        <div>
-                          <label className="fi-label" htmlFor="fi-upload">
-                            Photo upload
-                          </label>
-                          <input
-                            id="fi-upload"
-                            type="file"
-                            accept="image/*"
-                            className="lg-input py-1.5 text-xs"
-                            disabled={uploading}
-                            onChange={handleFile}
+                      {/* Photo + Live Preview */}
+                      <div                        
+                        className="flex flex-col gap-3 rounded-2xl border border-white/90 p-3 backdrop-blur-md sm:flex-row sm:items-center"
+                      >
+                        <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-white bg-white shadow-xs">
+                          <ItemImage
+                            src={image}
+                            alt={name || "Preview"}
+                            fallback={isVeg ? "🥗" : "🍽️"}
                           />
-                          {uploading && (
-                            <p className="lg-muted mt-1 text-xs">
-                              Uploading photo...
-                            </p>
-                          )}
                         </div>
 
-                        <div>
-                          <label className="fi-label" htmlFor="fi-image-url">
-                            Photo URL
-                          </label>
-                          <input
-                            id="fi-image-url"
-                            className="lg-input"
-                            placeholder="/uploads/... or https://..."
-                            value={image}
-                            onChange={(e) => setImage(e.target.value)}
-                          />
+                        <div className="grid flex-1 grid-cols-1 gap-2.5 sm:grid-cols-2">
+                          <div>
+                            <label
+                              className="fi-label !mb-1 !text-slate-700"
+                              htmlFor="fi-upload"
+                            >
+                              Photo upload
+                            </label>
+                            <input
+                              id="fi-upload"
+                              type="file"
+                              accept="image/*"
+                              className="lg-input rounded-xl !border-slate-300/80 !bg-white/95 py-1.5 text-xs !text-slate-800"
+                              disabled={uploading}
+                              onChange={handleFile}
+                            />
+                            {uploading && (
+                              <p className="mt-1 text-[11px] font-semibold text-orange-700">
+                                Uploading photo...
+                              </p>
+                            )}
+                          </div>
+
+                          <div>
+                            <label
+                              className="fi-label !mb-1 !text-slate-700"
+                              htmlFor="fi-image-url"
+                            >
+                              Photo URL
+                            </label>
+                            <input
+                              id="fi-image-url"
+                              className="lg-input rounded-xl !border-slate-300/80 !bg-white/95 text-xs !text-slate-900 placeholder:!text-slate-500"
+                              placeholder="/uploads/... or https://..."
+                              value={image}
+                              onChange={(e) => setImage(e.target.value)}
+                            />
+                          </div>
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            className="fi-choice"
-                            aria-pressed={itemType === "food"}
-                            onClick={() => setItemType("food")}
-                          >
-                            🍕 Food presets
-                          </button>
-                          <button
-                            type="button"
-                            className="fi-choice"
-                            aria-pressed={itemType === "juice"}
-                            onClick={() => setItemType("juice")}
-                          >
-                            🥤 Drink presets
-                          </button>
-                        </div>
-
-                        <div className="flex items-center gap-4">
-                          <label className="flex items-center gap-2 text-xs font-semibold">
-                            <input
-                              type="checkbox"
-                              checked={isVeg}
-                              onChange={(e) => setIsVeg(e.target.checked)}
-                            />
-                            Vegetarian
-                          </label>
-                          <label className="flex items-center gap-2 text-xs font-semibold">
-                            <input
-                              type="checkbox"
-                              checked={available}
-                              onChange={(e) => setAvailable(e.target.checked)}
-                            />
-                            Available
-                          </label>
-                        </div>
+                      <div className="flex flex-wrap items-center gap-5 pt-0.5">
+                        <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-slate-800">
+                          <input
+                            type="checkbox"
+                            className="h-4 w-4 rounded accent-emerald-600"
+                            checked={isVeg}
+                            onChange={(e) => setIsVeg(e.target.checked)}
+                          />
+                          Vegetarian
+                        </label>
+                        <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-slate-800">
+                          <input
+                            type="checkbox"
+                            className="h-4 w-4 rounded accent-orange-600"
+                            checked={available}
+                            onChange={(e) => setAvailable(e.target.checked)}
+                          />
+                          Available on menu
+                        </label>
                       </div>
                     </div>
 
-                    <div className="fi-section space-y-3">
+                    {/* Option Groups */}
+                    <div
+                      style={{                        
+                        boxShadow:
+                          "inset 0 1px 0 rgba(255, 255, 255, 0.96), 0 10px 26px -18px rgba(15, 23, 42, 0.22)",
+                      }}
+                      className="space-y-3 rounded-[24px] border border-white/90 p-4 backdrop-blur-xl"
+                    >
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="fi-opt-title">
-                          Option groups (sizes, spice, add-ons)
-                        </span>
+                        <div>
+                          <span className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
+                            Option groups
+                          </span>
+                          <p className="text-[11px] font-medium text-slate-600">
+                            Sizes, spice levels and add-ons
+                          </p>
+                        </div>
                         <div className="flex flex-wrap gap-1.5">
                           {activePresets.map((p) => (
                             <button
                               key={p.label}
                               type="button"
-                              className="fi-choice"
+                              className="rounded-full border border-orange-300/70 bg-white/90 px-3 py-1 text-[11px] font-bold text-orange-800 shadow-xs transition hover:bg-orange-50"
                               onClick={() => addPreset(p)}
                             >
                               ＋ {p.label}
@@ -1240,230 +1328,265 @@ function FoodItemsContent() {
                         </div>
                       </div>
 
-                      {optionGroups.map((g, gi) => {
-                        const spiceGroup = isSpiceName(g.name);
-                        return (
-                          <div key={gi} className="fi-group space-y-3">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <input
-                                className="lg-input fi-input-sm max-w-[220px]"
-                                placeholder="Group name"
-                                value={g.name}
-                                onChange={(e) =>
-                                  updateGroup(gi, { name: e.target.value })
-                                }
-                              />
-                              <div className="flex flex-wrap items-center gap-3 text-xs">
-                                <label className="flex items-center gap-1">
+                      {optionGroups.length === 0 ? (
+                        <p className="rounded-2xl border border-white/85 bg-white/75 px-3 py-4 text-center text-xs font-medium text-slate-600 backdrop-blur-md">
+                          No option groups added yet. Use a preset above to add sizes, spice level or add-ons.
+                        </p>
+                      ) : (
+                        <div className="space-y-3">
+                          {optionGroups.map((g, gi) => {
+                            const spiceGroup = isSpiceName(g.name);
+                            return (
+                              <div
+                                key={gi}                                
+                                className="space-y-3 rounded-2xl border border-white/90 p-3.5 backdrop-blur-lg"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
                                   <input
-                                    type="checkbox"
-                                    checked={g.required}
+                                    className="lg-input fi-input-sm max-w-[220px] rounded-xl !border-slate-300/80 !bg-white/95 !text-slate-900 placeholder:!text-slate-500"
+                                    placeholder="Group name"
+                                    value={g.name}
                                     onChange={(e) =>
-                                      updateGroup(gi, {
-                                        required: e.target.checked,
-                                      })
+                                      updateGroup(gi, { name: e.target.value })
                                     }
                                   />
-                                  Required
-                                </label>
-                                {!spiceGroup && (
-                                  <label className="flex items-center gap-1">
-                                    <input
-                                      type="checkbox"
-                                      checked={g.multiSelect}
-                                      onChange={(e) =>
-                                        updateGroup(gi, {
-                                          multiSelect: e.target.checked,
-                                        })
-                                      }
-                                    />
-                                    Multi-select
-                                  </label>
-                                )}
-                                {isSizeName(g.name) && (
-                                  <div className="flex items-center gap-1">
-                                    <input
-                                      type="number"
-                                      className="lg-input fi-input-sm !w-20"
-                                      value={sizeStep}
-                                      onChange={(e) =>
-                                        setSizeStep(e.target.value)
-                                      }
-                                    />
-                                    <button
-                                      type="button"
-                                      className="lg-btn lg-btn-ghost fi-sm"
-                                      onClick={() => applySizeStep(gi)}
-                                    >
-                                      Auto-step
-                                    </button>
-                                  </div>
-                                )}
-                                <button
-                                  type="button"
-                                  className="lg-btn lg-btn-ghost fi-sm fi-danger"
-                                  onClick={() => removeGroup(gi)}
-                                >
-                                  Remove
-                                </button>
-                              </div>
-                            </div>
-
-                            {spiceGroup ? (
-                              <div className="space-y-3 rounded-2xl border border-slate-200/80 bg-white/60 p-3">
-                                <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600">
-                                  <span>
-                                    🌶️ Select available spice levels (No extra price)
-                                  </span>
-                                  <span>{g.values.length} selected</span>
-                                </div>
-
-                                <div className="relative flex items-center justify-between px-1 pb-1 pt-2">
-                                  <div
-                                    className="pointer-events-none absolute left-3 right-3 top-1/2 h-2 -translate-y-1/2 rounded-full opacity-80"
-                                    style={{
-                                      background:
-                                        "linear-gradient(90deg, #22c55e 0%, #eab308 50%, #ef4444 100%)",
-                                    }}
-                                  />
-                                  {SPICE_STEPS.map((step, idx) => {
-                                    const level =
-                                      (idx / (SPICE_STEPS.length - 1)) * 100;
-                                    const selected = g.values.some(
-                                      (v) => v.label === step
-                                    );
-
-                                    const toggleSpiceStep = () => {
-                                      setOptionGroups((prev) =>
-                                        prev.map((grp, i) => {
-                                          if (i !== gi) return grp;
-                                          const exists = grp.values.some(
-                                            (v) => v.label === step
-                                          );
-                                          const nextValues = exists
-                                            ? grp.values.filter(
-                                                (v) => v.label !== step
-                                              )
-                                            : [
-                                                ...grp.values,
-                                                { label: step, extraPrice: "0" },
-                                              ].sort(
-                                                (a, b) =>
-                                                  SPICE_STEPS.indexOf(
-                                                    a.label as (typeof SPICE_STEPS)[number]
-                                                  ) -
-                                                  SPICE_STEPS.indexOf(
-                                                    b.label as (typeof SPICE_STEPS)[number]
-                                                  )
-                                              );
-                                          return { ...grp, values: nextValues };
-                                        })
-                                      );
-                                    };
-
-                                    return (
-                                      <button
-                                        key={step}
-                                        type="button"
-                                        onClick={toggleSpiceStep}
-                                        aria-pressed={selected}
-                                        title={`${step} spice`}
-                                        className={`relative z-10 flex h-8 w-8 items-center justify-center rounded-full border-2 text-[10px] font-black transition-all ${
-                                          selected
-                                            ? "scale-110 border-white text-white shadow-md"
-                                            : "border-slate-300 bg-white text-slate-400 hover:border-slate-400"
-                                        }`}
-                                        style={
-                                          selected
-                                            ? { background: spiceColor(level) }
-                                            : undefined
-                                        }
-                                      >
-                                        {step.replace("%", "")}
-                                      </button>
-                                    );
-                                  })}
-                                </div>
-
-                                <div className="flex justify-between px-0.5 text-[10px] font-bold text-slate-600">
-                                  {SPICE_STEPS.map((step) => {
-                                    const selected = g.values.some(
-                                      (v) => v.label === step
-                                    );
-                                    return (
-                                      <span
-                                        key={step}
-                                        className={
-                                          selected
-                                            ? "text-slate-900"
-                                            : "text-slate-400"
-                                        }
-                                      >
-                                        {step}
-                                      </span>
-                                    );
-                                  })}
-                                </div>
-                              </div>
-                            ) : (
-                              <>
-                                <div className="space-y-2">
-                                  {g.values.map((v, vi) => (
-                                    <div key={vi} className="fi-row">
+                                  <div className="flex flex-wrap items-center gap-2.5 text-xs font-semibold text-slate-800">
+                                    <label className="flex cursor-pointer items-center gap-1">
                                       <input
-                                        className="lg-input fi-input-sm flex-1"
-                                        placeholder="Option label"
-                                        value={v.label}
+                                        type="checkbox"
+                                        className="accent-orange-600"
+                                        checked={g.required}
                                         onChange={(e) =>
-                                          updateValue(gi, vi, {
-                                            label: e.target.value,
+                                          updateGroup(gi, {
+                                            required: e.target.checked,
                                           })
                                         }
                                       />
-                                      <div className="fi-money fi-money-plus w-32">
-                                        <span>+৳</span>
+                                      Required
+                                    </label>
+                                    {!spiceGroup && (
+                                      <label className="flex cursor-pointer items-center gap-1">
                                         <input
-                                          type="number"
-                                          className="lg-input fi-input-sm"
-                                          value={v.extraPrice}
-                                          disabled={isSizeName(g.name) && vi === 0}
+                                          type="checkbox"
+                                          className="accent-orange-600"
+                                          checked={g.multiSelect}
                                           onChange={(e) =>
-                                            updateValue(gi, vi, {
-                                              extraPrice: e.target.value,
+                                            updateGroup(gi, {
+                                              multiSelect: e.target.checked,
                                             })
                                           }
                                         />
+                                        Multi-select
+                                      </label>
+                                    )}
+                                    {isSizeName(g.name) && (
+                                      <div className="flex items-center gap-1">
+                                        <input
+                                          type="number"
+                                          className="lg-input fi-input-sm !w-20 rounded-xl !border-slate-300/80 !bg-white/95 !text-slate-900"
+                                          value={sizeStep}
+                                          onChange={(e) =>
+                                            setSizeStep(e.target.value)
+                                          }
+                                        />
+                                        <button
+                                          type="button"
+                                          className="rounded-lg border border-slate-300/80 bg-white/95 px-2.5 py-1 text-[11px] font-bold text-slate-800 hover:bg-white"
+                                          onClick={() => applySizeStep(gi)}
+                                        >
+                                          Auto-step
+                                        </button>
                                       </div>
-                                      <button
-                                        type="button"
-                                        className="lg-btn lg-btn-ghost fi-sm"
-                                        onClick={() => removeValue(gi, vi)}
-                                      >
-                                        ✕
-                                      </button>
-                                    </div>
-                                  ))}
+                                    )}
+                                    <button
+                                      type="button"
+                                      className="rounded-lg px-2.5 py-1 text-[11px] font-bold text-rose-700 transition hover:bg-rose-500/10"
+                                      onClick={() => removeGroup(gi)}
+                                    >
+                                      Remove
+                                    </button>
+                                  </div>
                                 </div>
 
-                                <button
-                                  type="button"
-                                  className="lg-btn lg-btn-ghost fi-sm"
-                                  onClick={() => addValue(gi)}
-                                >
-                                  ＋ Add option
-                                </button>
-                              </>
-                            )}
-                          </div>
-                        );
-                      })}
+                                {spiceGroup ? (
+                                  <div className="space-y-2.5 rounded-xl border border-white/90 bg-white/85 p-3 backdrop-blur-md">
+                                    <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700">
+                                      <span>
+                                        🌶️ Select available spice levels (No extra price)
+                                      </span>
+                                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-800">
+                                        {g.values.length} selected
+                                      </span>
+                                    </div>
+
+                                    <div className="relative flex items-center justify-between px-1 pb-1 pt-2">
+                                      <div
+                                        className="pointer-events-none absolute left-3 right-3 top-1/2 h-2 -translate-y-1/2 rounded-full opacity-90"
+                                        style={{
+                                          background:
+                                            "linear-gradient(90deg, #22c55e 0%, #eab308 50%, #ef4444 100%)",
+                                        }}
+                                      />
+                                      {SPICE_STEPS.map((step, idx) => {
+                                        const level =
+                                          (idx / (SPICE_STEPS.length - 1)) * 100;
+                                        const selected = g.values.some(
+                                          (v) => v.label === step
+                                        );
+
+                                        const toggleSpiceStep = () => {
+                                          setOptionGroups((prev) =>
+                                            prev.map((grp, i) => {
+                                              if (i !== gi) return grp;
+                                              const exists = grp.values.some(
+                                                (v) => v.label === step
+                                              );
+                                              const nextValues = exists
+                                                ? grp.values.filter(
+                                                    (v) => v.label !== step
+                                                  )
+                                                : [
+                                                    ...grp.values,
+                                                    {
+                                                      label: step,
+                                                      extraPrice: "0",
+                                                    },
+                                                  ].sort(
+                                                    (a, b) =>
+                                                      SPICE_STEPS.indexOf(
+                                                        a.label as (typeof SPICE_STEPS)[number]
+                                                      ) -
+                                                      SPICE_STEPS.indexOf(
+                                                        b.label as (typeof SPICE_STEPS)[number]
+                                                      )
+                                                  );
+                                              return {
+                                                ...grp,
+                                                values: nextValues,
+                                              };
+                                            })
+                                          );
+                                        };
+
+                                        return (
+                                          <button
+                                            key={step}
+                                            type="button"
+                                            onClick={toggleSpiceStep}
+                                            aria-pressed={selected}
+                                            title={`${step} spice`}
+                                            className={`relative z-10 flex h-8 w-8 items-center justify-center rounded-full border-2 text-[10px] font-black transition-all ${
+                                              selected
+                                                ? "scale-110 border-white text-white shadow-md"
+                                                : "border-slate-300 bg-white text-slate-700 hover:border-slate-400"
+                                            }`}
+                                            style={
+                                              selected
+                                                ? { background: spiceColor(level) }
+                                                : undefined
+                                            }
+                                          >
+                                            {step.replace("%", "")}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+
+                                    <div className="flex justify-between px-0.5 text-[10px] font-bold text-slate-700">
+                                      {SPICE_STEPS.map((step) => {
+                                        const selected = g.values.some(
+                                          (v) => v.label === step
+                                        );
+                                        return (
+                                          <span
+                                            key={step}
+                                            className={
+                                              selected
+                                                ? "text-slate-950"
+                                                : "text-slate-500"
+                                            }
+                                          >
+                                            {step}
+                                          </span>
+                                        );
+                                      })}
+                                    </div>
+
+                                    <div className="flex items-center justify-between text-[10px] font-semibold text-slate-600">
+                                      <span>Mild</span>
+                                      <span>Hot</span>
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <>
+                                    <div className="space-y-2">
+                                      {g.values.map((v, vi) => (
+                                        <div
+                                          key={vi}
+                                          className="fi-row items-center gap-2"
+                                        >
+                                          <input
+                                            className="lg-input fi-input-sm flex-1 rounded-xl !border-slate-300/80 !bg-white/95 !text-slate-900 placeholder:!text-slate-500"
+                                            placeholder="Option label"
+                                            value={v.label}
+                                            onChange={(e) =>
+                                              updateValue(gi, vi, {
+                                                label: e.target.value,
+                                              })
+                                            }
+                                          />
+                                          <div className="fi-money fi-money-plus w-32 rounded-xl border border-slate-300/80 bg-white/95 text-slate-900">
+                                            <span>+৳</span>
+                                            <input
+                                              type="number"
+                                              className="lg-input fi-input-sm rounded-xl !text-slate-900"
+                                              value={v.extraPrice}
+                                              disabled={
+                                                isSizeName(g.name) && vi === 0
+                                              }
+                                              onChange={(e) =>
+                                                updateValue(gi, vi, {
+                                                  extraPrice: e.target.value,
+                                                })
+                                              }
+                                            />
+                                          </div>
+                                          <button
+                                            type="button"
+                                            className="flex h-8 w-8 items-center justify-center rounded-lg text-xs font-bold text-slate-600 transition hover:bg-rose-500/10 hover:text-rose-700"
+                                            onClick={() => removeValue(gi, vi)}
+                                            aria-label="Remove option"
+                                          >
+                                            ✕
+                                          </button>
+                                        </div>
+                                      ))}
+                                    </div>
+
+                                    <button
+                                      type="button"
+                                      className="rounded-xl border border-slate-300/80 bg-white/90 px-3 py-1.5 text-xs font-bold text-slate-800 backdrop-blur-md transition hover:bg-white"
+                                      onClick={() => addValue(gi)}
+                                    >
+                                      ＋ Add option
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   </div>
 
-                  <div className="fi-modal-foot">
+                  {/* Sticky Footer */}
+                  <div                    
+                    className="fi-modal-foot relative z-10 flex items-center justify-end gap-2.5 border-t border-white/85 px-5 py-3.5 backdrop-blur-xl"
+                  >
                     <button
                       type="button"
-                      className="lg-btn lg-btn-ghost"
+                      className="lg-btn lg-btn-ghost rounded-xl border border-slate-300/80 bg-white/90 px-4 py-2 text-xs font-bold text-slate-800 backdrop-blur-md hover:bg-white"
                       onClick={() => setFormOpen(false)}
                       disabled={saving}
                     >
@@ -1471,10 +1594,14 @@ function FoodItemsContent() {
                     </button>
                     <button
                       type="submit"
-                      className="lg-btn lg-btn-primary"
+                      className="lg-btn lg-btn-primary rounded-xl px-5 py-2 text-xs font-extrabold shadow-[0_10px_22px_-8px_rgba(234,88,12,0.85)]"
                       disabled={saving || uploading}
                     >
-                      {saving ? "Saving..." : editId ? "Save changes" : "Create item"}
+                      {saving
+                        ? "Saving..."
+                        : editId
+                        ? "Save changes"
+                        : "Create item"}
                     </button>
                   </div>
                 </form>
@@ -1482,6 +1609,7 @@ function FoodItemsContent() {
             </div>,
             document.body
           )}
+
       </div>
     </AdminShell>
   );
