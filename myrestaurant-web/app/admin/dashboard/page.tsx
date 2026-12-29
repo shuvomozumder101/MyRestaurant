@@ -380,7 +380,7 @@ export default function AdminDashboardPage() {
             {pipelineCards.map((p) => (
               <div
                 key={p.label}
-                className="rounded-2xl border border-slate-200/70 bg-white/75 p-3.5"
+                className="rounded-2xl border border-slate-200/85 bg-white/35 p-3.5"
               >
                 <span
                   className={`inline-block rounded-full px-2.5 py-0.5 text-[11px] font-bold ${p.tone}`}
@@ -397,7 +397,7 @@ export default function AdminDashboardPage() {
 
         {/* Recent Orders + Table Floor Snapshot */}
         <section className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
-          <div className="lg-card p-5 sm:p-6">
+                    <div className="lg-card p-5 sm:p-6">
             <div className="mb-4 flex items-center justify-between gap-2">
               <div>
                 <h2 className="text-lg font-extrabold text-slate-900">
@@ -409,7 +409,7 @@ export default function AdminDashboardPage() {
               </div>
               <Link
                 href="/admin/orders"
-                className="rounded-xl border border-orange-200 bg-orange-50 px-3 py-1.5 text-xs font-bold text-orange-600 hover:bg-orange-100"
+                className="rounded-xl border border-orange-200/80 bg-orange-50/75 px-3.5 py-1.5 text-xs font-extrabold text-orange-600 transition hover:bg-orange-100/80"
               >
                 View All →
               </Link>
@@ -425,48 +425,51 @@ export default function AdminDashboardPage() {
               </p>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
+                <table className="w-full border-collapse text-left text-xs">
                   <thead>
-                    <tr className="border-b border-slate-200/80 text-[11px] font-bold uppercase text-slate-500">
-                      <th className="py-2 pr-3">Order</th>
-                      <th className="px-2 py-2">Table</th>
-                      <th className="px-2 py-2">Status</th>
-                      <th className="px-2 py-2">Payment</th>
-                      <th className="px-2 py-2 text-right">Total</th>
-                      <th className="py-2 pl-2 text-right">Time</th>
+                    <tr className="border-b border-slate-900/12 text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                      <th className="px-3 py-2.5 whitespace-nowrap">Order</th>
+                      <th className="px-3 py-2.5 whitespace-nowrap">Table</th>
+                      <th className="px-3 py-2.5 whitespace-nowrap">Status</th>
+                      <th className="px-3 py-2.5 whitespace-nowrap">Payment</th>
+                      <th className="px-3 py-2.5 text-right whitespace-nowrap">Total</th>
+                      <th className="px-3 py-2.5 text-right whitespace-nowrap">Time</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-slate-900/10">
                     {metrics.recentOrders.map((o) => (
-                      <tr key={o.id} className="hover:bg-slate-50/70">
-                        <td className="py-2.5 pr-3 font-mono font-bold text-slate-900">
+                      <tr
+                        key={o.id}
+                        className="transition-colors hover:bg-white/35"
+                      >
+                        <td className="px-3 py-3 font-mono text-[12px] font-extrabold text-slate-900 whitespace-nowrap">
                           #{o.orderNumber}
                         </td>
-                        <td className="px-2 py-2 font-semibold text-slate-700">
+                        <td className="px-3 py-3 font-bold text-slate-700 whitespace-nowrap">
                           T{o.tableNumber}
                         </td>
-                        <td className="px-2 py-2">
+                        <td className="px-3 py-3 whitespace-nowrap">
                           <span
-                            className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-bold ${statusBadgeClass(o.status)}`}
+                            className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold ${statusBadgeClass(o.status)}`}
                           >
                             {o.status}
                           </span>
                         </td>
-                        <td className="px-2 py-2">
+                        <td className="px-3 py-3 whitespace-nowrap">
                           <span
-                            className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
                               o.paymentStatus === "Paid"
-                                ? "bg-emerald-100 text-emerald-700"
-                                : "bg-amber-100 text-amber-800"
+                                ? "bg-emerald-100 text-emerald-800 ring-1 ring-emerald-200"
+                                : "bg-amber-100 text-amber-900 ring-1 ring-amber-200"
                             }`}
                           >
                             {o.paymentStatus}
                           </span>
                         </td>
-                        <td className="px-2 py-2 text-right font-extrabold text-slate-900 tabular-nums">
+                        <td className="px-3 py-3 text-right font-extrabold text-slate-900 tabular-nums whitespace-nowrap">
                           {formatBDT(o.total || 0)}
                         </td>
-                        <td className="py-2 pl-2 text-right text-slate-500">
+                        <td className="px-3 py-3 text-right text-[11px] font-semibold text-slate-500 tabular-nums whitespace-nowrap">
                           {formatTimeShort(o.createdAt)}
                         </td>
                       </tr>
@@ -476,6 +479,7 @@ export default function AdminDashboardPage() {
               </div>
             )}
           </div>
+
 
           <div className="space-y-6">
             {/* Table Floor Snapshot */}
