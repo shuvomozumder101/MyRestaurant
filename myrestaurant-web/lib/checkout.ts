@@ -2,6 +2,16 @@ import { API_BASE } from "./media";
 
 export type PaymentMethodId = "Cash" | "PosCard" | "BKash" | "Nagad" | "Rocket" | "Card";
 
+export type PaymentEntryMode = "Merchant" | "Personal" | "Agent" | "Gateway" | "AtTable";
+
+export type CheckoutPaymentEntry = {
+  id: string;
+  type: PaymentMethodId;
+  label: string;
+  mode: PaymentEntryMode | string;
+  accountInfo: string | null;
+};
+
 export const PAYMENT_METHODS: {
   id: PaymentMethodId;
   label: string;
@@ -18,11 +28,38 @@ export const PAYMENT_METHODS: {
   { id: "Card", label: "Bank card", hint: "Visa, Mastercard and more", group: "card", badge: "💳", color: "#2563eb" },
 ];
 
+const PAYMENT_METHOD_ALIASES: Record<string, PaymentMethodId> = {
+  cash: "Cash",
+  poscard: "PosCard",
+  pos_card: "PosCard",
+  pos: "PosCard",
+  bkash: "BKash",
+  nagad: "Nagad",
+  rocket: "Rocket",
+  card: "Card",
+  bankcard: "Card",
+  bank_card: "Card",
+};
+
+export function normalizePaymentMethodId(value: unknown): PaymentMethodId | null {
+  if (typeof value !== "string") return null;
+  const key = value.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  return PAYMENT_METHOD_ALIASES[key] ?? null;
+}
+
+export type CheckoutPaymentAccount = {
+  mode?: PaymentEntryMode | string;
+  accountNumber?: string;
+};
+
 export type CheckoutConfig = {
   taxPercent: number;
   serviceChargePercent: number;
-  paymentMethods: string[];
+  paymentMethods: PaymentMethodId[];
+  paymentEntries: CheckoutPaymentEntry[];
+  paymentAccounts?: Partial<Record<PaymentMethodId, CheckoutPaymentAccount>>;
   posBanks: string[];
+  defaultPrepMinutes?: number;
   estimatedMinutesMin: number;
   estimatedMinutesMax: number;
 };
@@ -67,8 +104,8 @@ export type CreateOrderPayload = {
   tableNumber: number;
   customerName: string;
   customerPhone: string;
-  paymentMethod: string; // e.g. "Cash", "PosCard", "BKash", "Nagad", "Card"
-  posBank?: string | null; // e.g. "City Bank" when paymentMethod === "PosCard"
+  paymentMethod: PaymentMethodId | string;
+  posBank?: string | null;
   couponCode?: string | null;
   items: {
     foodItemId: number;
@@ -138,23 +175,97 @@ async function request<T>(
 }
 
 export async function getCheckoutConfig(): Promise<CheckoutConfig> {
-  const res = await fetch(`${API_BASE}/api/checkout/config`, {
-    cache: "no-store",
-  });
-  if (!res.ok) throw new Error("Failed to load checkout config");
+  const data = await request<Record<string, unknown>>("/api/checkout/config");
 
-  const data = await res.json();
-  const rawBanks: string[] = Array.isArray(data.posBanks)
+  const rawBanks: unknown[] = Array.isArray(data.posBanks)
     ? data.posBanks
     : typeof data.posBanksCsv === "string"
       ? data.posBanksCsv.split(",")
       : [];
 
   const posBanks = Array.from(
-    new Set(rawBanks.map((b) => String(b).trim()).filter(Boolean)),
+    new Set(rawBanks.map((b) => String(b).trim()).filter(Boolean))
   );
 
-  return { ...data, posBanks };
+  const rawEntries: unknown[] = Array.isArray(data.paymentEntries)
+    ? data.paymentEntries
+    : [];
+
+  const paymentEntries: CheckoutPaymentEntry[] = [];
+  for (const raw of rawEntries) {
+    if (!raw || typeof raw !== "object") continue;
+    const obj = raw as Record<string, unknown>;
+    const type = normalizePaymentMethodId(obj.type);
+    if (!type) continue;
+
+    const id =
+      typeof obj.id === "string" && obj.id.trim()
+        ? obj.id.trim()
+        : `${type}-${paymentEntries.length + 1}`;
+    const label =
+      typeof obj.label === "string" && obj.label.trim() ? obj.label.trim() : type;
+    const mode =
+      typeof obj.mode === "string" && obj.mode.trim() ? obj.mode.trim() : "Merchant";
+    const accountInfo =
+      typeof obj.accountInfo === "string" && obj.accountInfo.trim()
+        ? obj.accountInfo.trim()
+        : null;
+
+    paymentEntries.push({ id, type, label, mode, accountInfo });
+  }
+
+  const rawMethods: unknown[] = Array.isArray(data.paymentMethods)
+    ? data.paymentMethods
+    : [];
+
+  const paymentMethodsFromApi = rawMethods
+    .map(normalizePaymentMethodId)
+    .filter((id): id is PaymentMethodId => id !== null);
+
+  const paymentMethods = Array.from(
+    new Set(
+      paymentEntries.length > 0
+        ? paymentEntries.map((e) => e.type)
+        : paymentMethodsFromApi
+    )
+  );
+
+  const paymentAccounts: Partial<Record<PaymentMethodId, CheckoutPaymentAccount>> = {};
+  for (const entry of paymentEntries) {
+    if (!paymentAccounts[entry.type]) {
+      paymentAccounts[entry.type] = {
+        mode: entry.mode,
+        accountNumber: entry.accountInfo ?? undefined,
+      };
+    }
+  }
+
+  if (data.paymentAccounts && typeof data.paymentAccounts === "object") {
+    for (const [k, v] of Object.entries(data.paymentAccounts as Record<string, unknown>)) {
+      const id = normalizePaymentMethodId(k);
+      if (!id || !v || typeof v !== "object" || paymentAccounts[id]) continue;
+      const acct = v as Record<string, unknown>;
+      paymentAccounts[id] = {
+        mode: typeof acct.mode === "string" ? acct.mode.trim() : undefined,
+        accountNumber:
+          typeof acct.accountNumber === "string" ? acct.accountNumber.trim() : undefined,
+      };
+    }
+  }
+
+  const defaultPrepMinutes = Number(data.defaultPrepMinutes ?? 20) || 20;
+
+  return {
+    taxPercent: Number(data.taxPercent ?? 0) || 0,
+    serviceChargePercent: Number(data.serviceChargePercent ?? 0) || 0,
+    paymentMethods,
+    paymentEntries,
+    paymentAccounts,
+    posBanks,
+    defaultPrepMinutes,
+    estimatedMinutesMin: Number(data.estimatedMinutesMin ?? 10) || 10,
+    estimatedMinutesMax: Number(data.estimatedMinutesMax ?? 30) || 30,
+  };
 }
 
 export const validateCoupon = (code: string, subtotal: number) =>
@@ -183,7 +294,6 @@ export const demoPay = (orderNumber: string, phone: string, success: boolean) =>
 export const getTableStatus = (tableNumber: number) =>
   request<TableLiveStatus>(`/api/tables/${tableNumber}/status`);
 
-// The phone number is the key to open an order, so it is kept on this phone
 export function saveOrderPhone(orderNumber: string, phone: string) {
   if (typeof window === "undefined") return;
   try {

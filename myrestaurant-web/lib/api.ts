@@ -128,13 +128,51 @@ export type Coupon = {
   active: boolean;
 };
 
+export type PaymentMethodKey =
+  | "Cash"
+  | "PosCard"
+  | "BKash"
+  | "Nagad"
+  | "Rocket"
+  | "Card";
+
+export type PaymentAccountMode = "Merchant" | "Personal" | "Agent" | "Gateway";
+
+export type PaymentAccountInput = {
+  enabled: boolean;
+  mode?: PaymentAccountMode | string | null;
+  accountNumber?: string | null;
+};
+
+export type PaymentAccountView = {
+  enabled: boolean;
+  mode?: PaymentAccountMode | string | null;
+  maskedAccountNumber?: string | null;
+  hasAccountNumber?: boolean;
+};
+
 export type RestaurantSettings = {
+  id?: number;
   taxEnabled: boolean;
   taxPercent: number;
   serviceChargeEnabled: boolean;
   serviceChargePercent: number;
   defaultPrepMinutes: number;
   posBanksCsv?: string;
+  paymentMethods?: string[];
+  payments?: Partial<Record<PaymentMethodKey, PaymentAccountInput | PaymentAccountView>>;
+  hasWebhookSecret?: boolean;
+};
+
+export type SaveSettingsPayload = {
+  taxEnabled: boolean;
+  taxPercent: number;
+  serviceChargeEnabled: boolean;
+  serviceChargePercent: number;
+  defaultPrepMinutes: number;
+  posBanksCsv?: string;
+  payments?: Partial<Record<PaymentMethodKey, PaymentAccountInput>>;
+  rotateWebhookSecret?: string;
 };
 
 async function req<T>(
@@ -318,13 +356,13 @@ export const deleteCoupon = (token: string, id: number) =>
 export const getSettings = (token?: string | null) =>
   req<RestaurantSettings>("/api/settings", undefined, token);
 
-export const saveSettings = (token: string, body: RestaurantSettings) =>
+export const saveSettings = (token: string, body: SaveSettingsPayload) =>
   req<RestaurantSettings>(
     "/api/admin/settings",
     { method: "PUT", body: JSON.stringify(body) },
     token
   );
-  
+
 export const setOrderPrepTime = (
   token: string,
   id: number,

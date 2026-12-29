@@ -16,11 +16,47 @@ import { useSearchParams } from "next/navigation";
 import { formatBDT, getFoodItems, type FoodItem } from "@/lib/api";
 import { resolveImageUrl } from "@/lib/media";
 import { cartKey as makeCartKey, type CartLine } from "@/lib/cart";
+import {
+  clearActiveTableOrder,
+  getActiveTableOrder,
+  getOrder,
+  getOrderPhone,
+  getTableStatus,
+  readCustomer,
+  type OrderView,
+  type TableLiveStatus,
+} from "@/lib/checkout";
 import { TableBookingBanner } from "@/app/admin/components/TableBookingBanner";
 
 type OptionGroup = NonNullable<FoodItem["optionGroups"]>[number];
 type OptionValue = OptionGroup["values"][number];
 type Selections = Record<number, string[]>;
+
+const TRACK_STEPS = ["Confirmed", "Preparing", "Ready", "Served"] as const;
+
+function trackStepIndex(status: string) {
+  switch (status) {
+    case "Confirmed":
+    case "PendingPayment":
+      return 0;
+    case "Preparing":
+      return 1;
+    case "Ready":
+      return 2;
+    case "Served":
+    case "Completed":
+      return 3;
+    default:
+      return -1;
+  }
+}
+
+function formatCountdown(totalSeconds: number) {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
 
 function spiceColor(level: number) {
   return `hsl(${Math.round(130 - level * 1.15)}, 78%, 45%)`;
@@ -108,6 +144,195 @@ function cloneSelections(sel: Selections): Selections {
   return next;
 }
 
+function LiveOrderTrackerBanner({
+  table,
+  statusData,
+  orderDetail,
+}: {
+  table: number;
+  statusData: TableLiveStatus | null;
+  orderDetail: OrderView | null;
+}) {
+  const active = statusData?.activeOrder;
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!active) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [active]);
+
+  const currentStatus = orderDetail?.status || active?.status || "";
+  const paymentStatus =
+    orderDetail?.paymentStatus || active?.paymentStatus || "Pending";
+  const isDoneStage = currentStatus === "Ready" || currentStatus === "Served";
+
+  const remainingSeconds = useMemo(() => {
+    if (!active || isDoneStage) return 0;
+
+    const detailWithPrep = orderDetail as
+      | (OrderView & { prepStartedAt?: string | null; estimatedPrepMinutes?: number | null })
+      | null;
+
+    const startedRaw = detailWithPrep?.prepStartedAt || active.prepStartedAt;
+    const prepMinutes =
+      typeof active.estimatedPrepMinutes === "number"
+        ? active.estimatedPrepMinutes
+        : typeof detailWithPrep?.estimatedPrepMinutes === "number"
+          ? detailWithPrep.estimatedPrepMinutes
+          : orderDetail?.estimatedMinutesMin;
+
+    if (startedRaw && typeof prepMinutes === "number" && prepMinutes > 0) {
+      const startedMs = Date.parse(startedRaw);
+      if (!Number.isNaN(startedMs)) {
+        return Math.round((startedMs + prepMinutes * 60_000 - nowMs) / 1000);
+      }
+    }
+
+    if (typeof prepMinutes === "number" && prepMinutes > 0) {
+      return prepMinutes * 60;
+    }
+
+    return null;
+  }, [active, isDoneStage, orderDetail, nowMs]);
+
+  if (table <= 0 || !active) return null;
+  if (currentStatus === "Completed" || currentStatus === "Cancelled") return null;
+
+  const stepIdx = trackStepIndex(currentStatus);
+  const progressPct =
+    stepIdx <= 0
+      ? 12
+      : stepIdx >= TRACK_STEPS.length - 1
+        ? 100
+        : (stepIdx / (TRACK_STEPS.length - 1)) * 100;
+
+  const isUrgent =
+    !isDoneStage &&
+    typeof remainingSeconds === "number" &&
+    remainingSeconds > 0 &&
+    remainingSeconds <= 60;
+
+  const timerLabel = isDoneStage
+    ? currentStatus === "Served"
+      ? "Served"
+      : "Ready now"
+    : typeof remainingSeconds === "number"
+      ? remainingSeconds > 0
+        ? `${formatCountdown(remainingSeconds)} left`
+        : "Finishing up"
+      : orderDetail
+        ? `Est. ${orderDetail.estimatedMinutesMin}–${orderDetail.estimatedMinutesMax}m`
+        : "Kitchen synced";
+
+  const statusHeadline =
+    currentStatus === "Ready"
+      ? "Ready to serve"
+      : currentStatus === "Served"
+        ? "Served at your table"
+        : currentStatus === "Preparing"
+          ? "Kitchen is preparing"
+          : currentStatus === "PendingPayment"
+            ? "Payment pending"
+            : "Order received";
+
+  const itemCount = orderDetail?.items?.reduce(
+    (sum, it) => sum + it.quantity,
+    0
+  );
+
+  return (
+    <section className="dash-shell cm-pop-in rounded-[22px] p-3.5 md:px-5">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <span
+            className={`inline-flex h-2.5 w-2.5 rounded-full ring-4 ${
+              isDoneStage || !isUrgent
+                ? "bg-emerald-500 ring-emerald-500/20"
+                : "bg-amber-500 ring-amber-500/25"
+            }`}
+          />
+          <p className="text-xs font-extrabold text-slate-900 sm:text-sm">
+            {statusHeadline}
+          </p>
+          <span className="rounded-full border border-white/85 bg-white/85 px-2.5 py-0.5 font-mono text-[11px] font-bold text-slate-800">
+            #{active.orderNumber}
+          </span>
+          <span
+            className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${
+              paymentStatus === "Paid"
+                ? "bg-emerald-100 text-emerald-800"
+                : "bg-amber-100 text-amber-900"
+            }`}
+          >
+            {paymentStatus}
+          </span>
+          {typeof itemCount === "number" && orderDetail && (
+            <span className="inline-flex items-center rounded-full border border-white/80 bg-white/75 px-2.5 py-0.5 text-[11px] font-extrabold text-slate-700 tabular-nums">
+              {itemCount} item{itemCount === 1 ? "" : "s"} ·{" "}
+              {formatBDT(orderDetail.total)}
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <span
+            className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[11px] font-extrabold tabular-nums ${
+              isDoneStage
+                ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                : isUrgent
+                  ? "border-amber-300 bg-amber-100 text-amber-900"
+                  : "border-white/80 bg-white/80 text-slate-800"
+            }`}
+            title="Live kitchen preparation timer"
+          >
+            <span aria-hidden="true">{isDoneStage ? "✅" : "⏱️"}</span>
+            {timerLabel}
+          </span>
+          <Link
+            href={routes.order(active.orderNumber)}
+            className="rounded-xl bg-[#ea580c] px-3 py-1.5 text-xs font-extrabold text-white shadow-xs transition hover:bg-orange-700"
+          >
+            Track order →
+          </Link>
+        </div>
+      </div>
+
+      <div className="mt-3 space-y-1.5">
+        <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/80">
+          <div
+            className={`h-full rounded-full transition-all duration-500 ${
+              isDoneStage ? "bg-emerald-600" : "bg-[#ea580c]"
+            }`}
+            style={{ width: `${progressPct}%` }}
+          />
+        </div>
+        <div className="grid grid-cols-4 gap-1 text-[10px] font-bold">
+          {TRACK_STEPS.map((label, idx) => {
+            const done = idx <= stepIdx;
+            const current = idx === stepIdx;
+            return (
+              <span
+                key={label}
+                className={
+                  current
+                    ? "text-slate-900"
+                    : done
+                      ? "text-emerald-700"
+                      : "text-slate-500"
+                }
+              >
+                {done ? "✓ " : ""}
+                {label}
+              </span>
+            );
+          })}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 function SpiceLevelBar({
   values,
   selectedLabel,
@@ -126,7 +351,7 @@ function SpiceLevelBar({
     <div className="space-y-2.5 rounded-2xl border border-white/85 bg-white/75 p-3.5 backdrop-blur-md">
       <div className="flex items-center justify-between text-xs font-bold text-slate-800">
         <span>🌶️ Spice level</span>
-        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold font-bold">
+        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold">
           One only
         </span>
       </div>
@@ -165,7 +390,7 @@ function SpiceLevelBar({
         })}
       </div>
 
-      <div className="flex justify-between px-0.5 text-[11px] font-semibold font-bold">
+      <div className="flex justify-between px-0.5 text-[11px] font-bold">
         {sortedValues.map((v, idx) => (
           <span
             key={v.id ?? `${v.label}-${idx}`}
@@ -176,7 +401,7 @@ function SpiceLevelBar({
         ))}
       </div>
 
-      <div className="flex items-center justify-between pt-0.5 text-[11px] font-medium font-bold">
+      <div className="flex items-center justify-between pt-0.5 text-[11px] font-bold">
         <span>Mild</span>
         <span>Hot</span>
       </div>
@@ -325,9 +550,7 @@ function SoftGlassItemCard({
             )}
             <p className="text-lg font-black leading-none text-slate-900 tabular-nums">
               {start.varies ? (
-                <span className="mr-1.5 text-xs font-semibold font-bold">
-                  From
-                </span>
+                <span className="mr-1.5 text-xs font-bold">From</span>
               ) : null}
               {formatBDT(start.price)}
             </p>
@@ -372,7 +595,7 @@ function CategoryScrollSection({
           <h2 className="text-base font-extrabold tracking-tight text-slate-900">
             {section.name}
           </h2>
-          <span className="rounded-full border border-white/80 bg-white/75 px-2.5 py-0.5 text-[11px] font-bold font-bold tabular-nums">
+          <span className="rounded-full border border-white/80 bg-white/75 px-2.5 py-0.5 text-[11px] font-bold tabular-nums">
             {section.items.length} items
           </span>
         </div>
@@ -434,6 +657,11 @@ function MenuContent() {
   const [catFilter, setCatFilter] = useState(0);
   const [search, setSearch] = useState("");
 
+  const [tableStatus, setTableStatus] = useState<TableLiveStatus | null>(null);
+  const [activeOrderDetail, setActiveOrderDetail] = useState<OrderView | null>(
+    null
+  );
+
   const [cart, setCart] = useState<CartLine[]>([]);
   const [cartLoaded, setCartLoaded] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
@@ -464,8 +692,54 @@ function MenuContent() {
   }, []);
 
   useEffect(() => {
-    load();
+    void load();
   }, [load]);
+
+  const syncLiveOrder = useCallback(async () => {
+    if (table <= 0) {
+      setTableStatus(null);
+      setActiveOrderDetail(null);
+      return;
+    }
+
+    try {
+      const status = await getTableStatus(table);
+      setTableStatus(status);
+
+      const orderNumber =
+        status.activeOrder?.orderNumber || getActiveTableOrder(table) || "";
+      if (
+        !status.activeOrder ||
+        status.activeOrder.status === "Completed" ||
+        status.activeOrder.status === "Cancelled"
+      ) {
+        clearActiveTableOrder(table);
+        setActiveOrderDetail(null);
+        return;
+      }
+
+      const phone = getOrderPhone(orderNumber) || readCustomer()?.phone || "";
+      if (orderNumber && phone) {
+        try {
+          const detail = await getOrder(orderNumber, phone);
+          setActiveOrderDetail(detail);
+        } catch {
+          // Keep status banner even if phone lookup isn't available
+        }
+      }
+    } catch {
+      // Ignore transient polling errors
+    }
+  }, [table]);
+
+  useEffect(() => {
+    void syncLiveOrder();
+    if (table <= 0) return;
+    const timer = window.setInterval(() => {
+      void syncLiveOrder();
+    }, 8000);
+    return () => window.clearInterval(timer);
+  }, [table, syncLiveOrder]);
 
   useEffect(() => {
     try {
@@ -629,8 +903,8 @@ function MenuContent() {
       const ordered = isSizeGroup(g)
         ? sortSizeValues(g.values || [])
         : isSpiceGroup(g)
-        ? sortSpiceValues(g.values || [])
-        : g.values || [];
+          ? sortSpiceValues(g.values || [])
+          : g.values || [];
       if (
         !g.multiSelect &&
         ordered.length > 0 &&
@@ -837,7 +1111,7 @@ function MenuContent() {
         }
         .dash-modal {
           width: min(560px, 100%);
-          max-height: min(88vh, 780px);          
+          max-height: min(88vh, 780px);
           -webkit-backdrop-filter: blur(26px) saturate(160%);
           border: 1px solid rgba(255,255,255,0.95);
           box-shadow:
@@ -863,31 +1137,29 @@ function MenuContent() {
               <h1 className="truncate text-base font-extrabold tracking-tight text-slate-900">
                 MyRestaurant
               </h1>
-              <p className="text-[11px] font-medium font-bold">
-                Order from your table
-              </p>
+              <p className="text-[11px] font-bold">Order from your table</p>
             </div>
           </div>
 
-          <div className="flex flex-1 items-center justify-end gap-2">
+          <div className="flex flex-1 flex-wrap items-center justify-end gap-2">
+            {table > 0 ? (
+              <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/85 bg-white/80 px-3 py-1 text-xs font-bold text-slate-800">
+                🪑 Table {table}
+              </span>
+            ) : (
+              <span className="inline-flex shrink-0 items-center rounded-full border border-white/85 bg-white/80 px-3 py-1 text-xs font-bold">
+                No table
+              </span>
+            )}
+
             {table > 0 && (
-              <div className="hidden md:flex">
+              <div className="hidden md:flex [&_a]:hidden">
                 <TableBookingBanner
                   tableNumber={table}
                   pollMs={8000}
                   variant="inline"
                 />
               </div>
-            )}
-
-            {table > 0 ? (
-              <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/85 bg-white/80 px-3 py-1 text-xs font-bold text-slate-800">
-                🪑 Table {table}
-              </span>
-            ) : (
-              <span className="inline-flex shrink-0 items-center rounded-full border border-white/85 bg-white/80 px-3 py-1 text-xs font-bold font-bold">
-                No table
-              </span>
             )}
 
             {cartCount > 0 && (
@@ -974,6 +1246,13 @@ function MenuContent() {
         )}
       </header>
 
+      {/* Live Order Tracker strip after returning to Menu */}
+      <LiveOrderTrackerBanner
+        table={table}
+        statusData={tableStatus}
+        orderDetail={activeOrderDetail}
+      />
+
       {table === 0 && (
         <div className="fi-toast fi-toast-error">
           <span>
@@ -985,7 +1264,7 @@ function MenuContent() {
       {error && (
         <div className="fi-toast fi-toast-error" role="alert">
           <span>{error}</span>
-          <button type="button" onClick={load}>
+          <button type="button" onClick={() => void load()}>
             Try again
           </button>
         </div>
@@ -1201,12 +1480,12 @@ function MenuContent() {
                             {g.name}
                             {isMultiUnit ? ` (for #${activeUnitIdx + 1})` : ""}
                           </span>
-                          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold font-bold">
+                          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold">
                             {g.required
                               ? "Required"
                               : g.multiSelect
-                              ? "Pick any"
-                              : "One only"}
+                                ? "Pick any"
+                                : "One only"}
                           </span>
                         </div>
 
@@ -1274,7 +1553,7 @@ function MenuContent() {
 
                 <div className="relative z-10 border-t border-white/75 bg-white/75 px-4 py-3 backdrop-blur-md">
                   {isMultiUnit && unitPrices.length > 1 && (
-                    <p className="mb-2.5 text-center text-xs font-bold font-bold tabular-nums">
+                    <p className="mb-2.5 text-center text-xs font-bold tabular-nums">
                       {unitPrices.map((p) => formatBDT(p)).join(" + ")} ={" "}
                       <span className="font-black text-slate-900">
                         {formatBDT(totalModalPrice)}
@@ -1347,7 +1626,7 @@ function MenuContent() {
 
                 <div className="flex-1 space-y-2.5 overflow-y-auto p-4">
                   {cart.length === 0 ? (
-                    <p className="py-8 text-center text-xs font-semibold font-bold">
+                    <p className="py-8 text-center text-xs font-bold">
                       No items in your order yet.
                     </p>
                   ) : (
@@ -1389,9 +1668,7 @@ function MenuContent() {
 
                 <div className="flex items-center justify-between gap-3 border-t border-white/75 bg-white/70 px-4 py-3 backdrop-blur-md">
                   <div>
-                    <p className="text-[11px] font-semibold font-bold">
-                      Total
-                    </p>
+                    <p className="text-[11px] font-bold">Total</p>
                     <p className="text-base font-black text-slate-900 tabular-nums">
                       {formatBDT(cartTotal)}
                     </p>
@@ -1401,7 +1678,7 @@ function MenuContent() {
                       <button
                         type="button"
                         onClick={() => setCart([])}
-                        className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold font-bold hover:bg-slate-50"
+                        className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold hover:bg-slate-50"
                       >
                         Clear
                       </button>
