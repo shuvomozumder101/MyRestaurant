@@ -398,6 +398,9 @@ namespace MyRestaurant.Api.Migrations
                     b.Property<int>("PrepMinutes")
                         .HasColumnType("integer");
 
+                    b.Property<DateTime?>("PrepStartedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<decimal>("ServiceCharge")
                         .HasColumnType("numeric");
 

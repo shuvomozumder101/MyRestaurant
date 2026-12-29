@@ -7,8 +7,15 @@ using MyRestaurant.Api.Models;
 namespace MyRestaurant.Api.Controllers;
 
 [ApiController]
-public class FoodItemsController(AppDbContext db) : ControllerBase
+public class FoodItemsController(AppDbContext db, IWebHostEnvironment env) : ControllerBase
 {
+    private static readonly HashSet<string> AllowedImageExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".jpg", ".jpeg", ".png", ".webp", ".gif"
+    };
+
+    private const long MaxImageBytes = 5 * 1024 * 1024; // 5 MB
+
     public record OptionValueInput(string Label, decimal ExtraPrice);
 
     public record OptionGroupInput(
@@ -31,13 +38,13 @@ public class FoodItemsController(AppDbContext db) : ControllerBase
     );
 
     [HttpGet("api/items")]
-    public async Task<IActionResult> GetAll([FromQuery] int? categoryId, [FromQuery] bool? onlyAvailable)
+    public async Task<IActionResult> GetAll(
+        [FromQuery] int? categoryId,
+        [FromQuery] bool? onlyAvailable,
+        CancellationToken ct)
     {
         var query = db.FoodItems
             .AsNoTracking()
-            .Include(i => i.Category)
-            .Include(i => i.OptionGroups)
-            .ThenInclude(g => g.Values)
             .AsQueryable();
 
         if (categoryId.HasValue && categoryId.Value > 0)
@@ -75,19 +82,16 @@ public class FoodItemsController(AppDbContext db) : ControllerBase
                     })
                 })
             })
-            .ToListAsync();
+            .ToListAsync(ct);
 
         return Ok(items);
     }
 
     [HttpGet("api/items/{id:int}")]
-    public async Task<IActionResult> GetById(int id)
+    public async Task<IActionResult> GetById(int id, CancellationToken ct)
     {
         var item = await db.FoodItems
             .AsNoTracking()
-            .Include(i => i.Category)
-            .Include(i => i.OptionGroups)
-            .ThenInclude(g => g.Values)
             .Where(i => i.Id == id)
             .Select(i => new
             {
@@ -116,64 +120,46 @@ public class FoodItemsController(AppDbContext db) : ControllerBase
                     })
                 })
             })
-            .FirstOrDefaultAsync();
+            .FirstOrDefaultAsync(ct);
 
         return item is null ? NotFound() : Ok(item);
     }
 
     [HttpPost("api/admin/items")]
     [Authorize]
-    public async Task<IActionResult> Create([FromBody] FoodItemUpsertInput input)
+    public async Task<IActionResult> Create([FromBody] FoodItemUpsertInput input, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(input.Name))
-            return BadRequest(new { message = "Item name is required." });
-
-        if (input.BasePrice < 0)
-            return BadRequest(new { message = "Base price cannot be negative." });
-
-        if (input.DiscountPrice is < 0)
-            return BadRequest(new { message = "Offer price cannot be negative." });
-
-        var categoryExists = await db.Categories.AnyAsync(c => c.Id == input.CategoryId);
-        if (!categoryExists)
-            return BadRequest(new { message = "Selected category does not exist." });
+        var validationError = await ValidateInputAsync(input, ct);
+        if (validationError is not null)
+            return BadRequest(new { message = validationError });
 
         var entity = MapToEntity(input);
         db.FoodItems.Add(entity);
-        await db.SaveChangesAsync();
+        await db.SaveChangesAsync(ct);
 
-        return await GetById(entity.Id);
+        return await GetById(entity.Id, ct);
     }
 
     [HttpPut("api/admin/items/{id:int}")]
     [Authorize]
-    public async Task<IActionResult> Update(int id, [FromBody] FoodItemUpsertInput input)
+    public async Task<IActionResult> Update(int id, [FromBody] FoodItemUpsertInput input, CancellationToken ct)
     {
         var existing = await db.FoodItems
             .Include(i => i.OptionGroups)
             .ThenInclude(g => g.Values)
-            .FirstOrDefaultAsync(i => i.Id == id);
+            .FirstOrDefaultAsync(i => i.Id == id, ct);
 
         if (existing is null)
             return NotFound();
 
-        if (string.IsNullOrWhiteSpace(input.Name))
-            return BadRequest(new { message = "Item name is required." });
-
-        if (input.BasePrice < 0)
-            return BadRequest(new { message = "Base price cannot be negative." });
-
-        if (input.DiscountPrice is < 0)
-            return BadRequest(new { message = "Offer price cannot be negative." });
-
-        var categoryExists = await db.Categories.AnyAsync(c => c.Id == input.CategoryId);
-        if (!categoryExists)
-            return BadRequest(new { message = "Selected category does not exist." });
+        var validationError = await ValidateInputAsync(input, ct);
+        if (validationError is not null)
+            return BadRequest(new { message = validationError });
 
         existing.CategoryId = input.CategoryId;
         existing.Name = input.Name.Trim();
         existing.Description = input.Description?.Trim() ?? string.Empty;
-        existing.Image = string.IsNullOrWhiteSpace(input.Image) ? null : input.Image.Trim();
+        existing.Image = NormalizeImage(input.Image);
         existing.BasePrice = input.BasePrice;
         existing.DiscountPrice = input.DiscountPrice;
         existing.IsVeg = input.IsVeg;
@@ -182,21 +168,98 @@ public class FoodItemsController(AppDbContext db) : ControllerBase
         db.OptionGroups.RemoveRange(existing.OptionGroups);
         existing.OptionGroups = BuildOptionGroups(input.OptionGroups);
 
-        await db.SaveChangesAsync();
-        return await GetById(existing.Id);
+        await db.SaveChangesAsync(ct);
+        return await GetById(existing.Id, ct);
+    }
+
+    [HttpPost("api/admin/items/{id:int}/image")]
+    [Authorize]
+    [RequestSizeLimit(MaxImageBytes)]
+    [RequestFormLimits(MultipartBodyLengthLimit = MaxImageBytes)]
+    public async Task<IActionResult> UploadItemImage(int id, [FromForm] IFormFile? file, CancellationToken ct)
+    {
+        var item = await db.FoodItems.FirstOrDefaultAsync(i => i.Id == id, ct);
+        if (item is null)
+            return NotFound();
+
+        if (file is null || file.Length == 0)
+            return BadRequest(new { message = "Please choose an image." });
+
+        if (file.Length > MaxImageBytes)
+            return BadRequest(new { message = "Image must be 5 MB or smaller." });
+
+        if (string.IsNullOrWhiteSpace(file.ContentType) ||
+            !file.ContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+            return BadRequest(new { message = "Invalid image content type." });
+
+        var extension = Path.GetExtension(file.FileName).ToLowerInvariant();
+        if (!AllowedImageExtensions.Contains(extension))
+            return BadRequest(new { message = "Only JPG, PNG, WEBP or GIF images are allowed." });
+
+        var webRoot = !string.IsNullOrWhiteSpace(env.WebRootPath)
+            ? env.WebRootPath
+            : Path.Combine(env.ContentRootPath, "wwwroot");
+
+        var folder = Path.Combine(webRoot, "uploads", "items");
+        Directory.CreateDirectory(folder);
+
+        var fileName = $"{Guid.NewGuid():N}{extension}";
+        var fullPath = Path.Combine(folder, fileName);
+
+        await using var stream = new FileStream(fullPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        await file.CopyToAsync(stream, ct);
+
+        var url = $"/uploads/items/{fileName}";
+        item.Image = url;
+        await db.SaveChangesAsync(ct);
+
+        return Ok(new { id = item.Id, image = url });
     }
 
     [HttpDelete("api/admin/items/{id:int}")]
     [Authorize]
-    public async Task<IActionResult> Delete(int id)
+    public async Task<IActionResult> Delete(int id, CancellationToken ct)
     {
-        var item = await db.FoodItems.FindAsync(id);
+        var item = await db.FoodItems.FindAsync([id], ct);
         if (item is null)
             return NotFound();
 
         db.FoodItems.Remove(item);
-        await db.SaveChangesAsync();
+        await db.SaveChangesAsync(ct);
         return NoContent();
+    }
+
+    private async Task<string?> ValidateInputAsync(FoodItemUpsertInput input, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(input.Name))
+            return "Item name is required.";
+
+        if (input.BasePrice < 0)
+            return "Base price cannot be negative.";
+
+        if (input.DiscountPrice is < 0)
+            return "Offer price cannot be negative.";
+
+        if (input.DiscountPrice.HasValue && input.DiscountPrice.Value > input.BasePrice)
+            return "Offer price cannot be higher than base price.";
+
+        var categoryExists = await db.Categories.AnyAsync(c => c.Id == input.CategoryId, ct);
+        if (!categoryExists)
+            return "Selected category does not exist.";
+
+        return null;
+    }
+
+    private static string? NormalizeImage(string? image)
+    {
+        if (string.IsNullOrWhiteSpace(image))
+            return null;
+
+        var trimmed = image.Trim();
+        if (trimmed.StartsWith("blob:", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        return trimmed;
     }
 
     private static FoodItem MapToEntity(FoodItemUpsertInput input) => new()
@@ -204,7 +267,7 @@ public class FoodItemsController(AppDbContext db) : ControllerBase
         CategoryId = input.CategoryId,
         Name = input.Name.Trim(),
         Description = input.Description?.Trim() ?? string.Empty,
-        Image = string.IsNullOrWhiteSpace(input.Image) ? null : input.Image.Trim(),
+        Image = NormalizeImage(input.Image),
         BasePrice = input.BasePrice,
         DiscountPrice = input.DiscountPrice,
         IsVeg = input.IsVeg,

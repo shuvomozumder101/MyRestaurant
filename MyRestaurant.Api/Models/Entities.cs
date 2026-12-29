@@ -2,6 +2,7 @@
 
 namespace MyRestaurant.Api.Models;
 
+[JsonConverter(typeof(JsonStringEnumConverter))]
 public enum StaffRole
 {
     Admin,
@@ -10,12 +11,15 @@ public enum StaffRole
     Cashier
 }
 
+[JsonConverter(typeof(JsonStringEnumConverter))]
 public enum TableStatus
 {
     Free,
-    Occupied
+    Occupied,
+    Booked
 }
 
+[JsonConverter(typeof(JsonStringEnumConverter))]
 public enum OrderStatus
 {
     PendingPayment,
@@ -27,6 +31,7 @@ public enum OrderStatus
     Cancelled
 }
 
+[JsonConverter(typeof(JsonStringEnumConverter))]
 public enum PaymentMethod
 {
     Cash,
@@ -36,6 +41,7 @@ public enum PaymentMethod
     InternetBanking
 }
 
+[JsonConverter(typeof(JsonStringEnumConverter))]
 public enum PaymentStatus
 {
     Pending,
@@ -44,6 +50,7 @@ public enum PaymentStatus
     Refunded
 }
 
+[JsonConverter(typeof(JsonStringEnumConverter))]
 public enum DiscountType
 {
     Percentage,
@@ -55,7 +62,10 @@ public class AdminUser
     public int Id { get; set; }
     public string Name { get; set; } = string.Empty;
     public string Email { get; set; } = string.Empty;
+
+    [JsonIgnore]
     public string PasswordHash { get; set; } = string.Empty;
+
     public StaffRole Role { get; set; } = StaffRole.Admin;
     public bool IsActive { get; set; } = true;
 }
@@ -92,7 +102,10 @@ public class FoodItem
 {
     public int Id { get; set; }
     public int CategoryId { get; set; }
+
+    [JsonIgnore]
     public Category? Category { get; set; }
+
     public string Name { get; set; } = string.Empty;
     public string Description { get; set; } = string.Empty;
     public string? Image { get; set; }
@@ -141,6 +154,7 @@ public class Order
     public decimal Discount { get; set; }
     public decimal Total { get; set; }
     public int PrepMinutes { get; set; } = 20;
+    public DateTime? PrepStartedAt { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public List<OrderItem> Items { get; set; } = new();
 }
