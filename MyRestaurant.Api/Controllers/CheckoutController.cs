@@ -1,4 +1,7 @@
-﻿using System.Text.RegularExpressions;
+﻿using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MyRestaurant.Api.Data;
@@ -8,16 +11,18 @@ using MyRestaurant.Api.Services;
 namespace MyRestaurant.Api.Controllers;
 
 [ApiController]
-public class CheckoutController(AppDbContext db, IConfiguration config, IWebHostEnvironment env) : ControllerBase
+public class CheckoutController(
+    AppDbContext db,
+    IWebHostEnvironment env,
+    IDataProtectionProvider dataProtectionProvider) : ControllerBase
 {
-    private static readonly string[] DefaultPosBanks =
-    [
-        "City Bank",
-        "BRAC Bank",
-        "Dutch-Bangla Bank",
-        "EBL",
-        "Islami Bank"
-    ];
+    private static readonly JsonSerializerOptions JsonOpts = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
+
+    private readonly IDataProtector _entryProtector =
+        dataProtectionProvider.CreateProtector("MyRestaurant.PaymentEntries.v1");
 
     // ---------- request / response shapes ----------
     public record SelectionInput(string Group, List<string>? Labels);
@@ -40,13 +45,39 @@ public class CheckoutController(AppDbContext db, IConfiguration config, IWebHost
     public record OrderItemView(
         string Name, int Quantity, decimal UnitPrice, decimal LineTotal, string? Options, string? Note);
 
-    public record OrderView(string OrderNumber, int TableNumber, string CustomerName, string Status, string PaymentMethod,
-        string PaymentStatus, decimal Subtotal, decimal DiscountAmount, decimal ServiceChargeAmount, decimal TaxAmount, decimal Total, string? CouponCode,
-        DateTime CreatedAt, bool RequiresPayment, int EstimatedMinutesMin, int EstimatedMinutesMax, List<OrderItemView> Items);
+    public record OrderView(
+        string OrderNumber,
+        int TableNumber,
+        string CustomerName,
+        string Status,
+        string PaymentMethod,
+        string PaymentStatus,
+        decimal Subtotal,
+        decimal DiscountAmount,
+        decimal ServiceChargeAmount,
+        decimal TaxAmount,
+        decimal Total,
+        string? CouponCode,
+        DateTime CreatedAt,
+        bool RequiresPayment,
+        int EstimatedMinutesMin,
+        int EstimatedMinutesMax,
+        List<OrderItemView> Items);
 
-    // Tax and service charge come from appsettings.json ("Billing" section)
-    private decimal TaxPercent => config.GetValue<decimal>("Billing:TaxPercent");
-    private decimal ServicePercent => config.GetValue<decimal>("Billing:ServiceChargePercent");
+    private sealed record StoredPaymentEntry(
+        string Id,
+        string Type,
+        string Label,
+        string Mode,
+        string? AccountInfo,
+        bool Enabled);
+
+    public record CheckoutPaymentEntryView(
+        string Id,
+        string Type,
+        string Label,
+        string Mode,
+        string? AccountInfo);
 
     private BadRequestObjectResult Bad(string message) => BadRequest(new { message });
 
@@ -61,34 +92,113 @@ public class CheckoutController(AppDbContext db, IConfiguration config, IWebHost
         (string.Equals(paymentMethod, "PosCard", StringComparison.OrdinalIgnoreCase) ||
          paymentMethod.StartsWith("POS", StringComparison.OrdinalIgnoreCase));
 
+    private async Task<RestaurantSettings?> GetSettingsAsync() =>
+        await db.Settings.AsNoTracking().OrderBy(s => s.Id).FirstOrDefaultAsync();
+
+    private static (decimal TaxPercent, decimal ServicePercent, int PrepMinutes) ReadBilling(RestaurantSettings? s)
+    {
+        if (s is null) return (0m, 0m, 20);
+        var tax = s.TaxEnabled ? Math.Max(0m, s.TaxPercent) : 0m;
+        var service = s.ServiceChargeEnabled ? Math.Max(0m, s.ServiceChargePercent) : 0m;
+        var prep = s.DefaultPrepMinutes > 0 ? s.DefaultPrepMinutes : 20;
+        return (tax, service, prep);
+    }
+
     // ---------- GET /api/checkout/config ----------
     [HttpGet("api/checkout/config")]
     public async Task<IActionResult> GetConfig()
     {
-        var posBanks = await GetPosBanksAsync();
-        var methods = PaymentMethods.All.ToList();
-        if (!methods.Contains("PosCard", StringComparer.OrdinalIgnoreCase))
-            methods.Insert(Math.Min(1, methods.Count), "PosCard");
+        var settings = await GetSettingsAsync();
+        var (taxPercent, servicePercent, prepMinutes) = ReadBilling(settings);
+        var posBanks = ParsePosBanksCsv(settings?.PosBanksCsv);
+        var (enabledTypes, enabledEntries) = ReadEnabledPayments(settings);
+
+        var minEst = Math.Max(5, prepMinutes - 5);
+        var maxEst = Math.Max(minEst + 5, prepMinutes + 10);
 
         return Ok(new
         {
-            taxPercent = TaxPercent,
-            serviceChargePercent = ServicePercent,
-            paymentMethods = methods,
+            taxPercent,
+            serviceChargePercent = servicePercent,
+            paymentMethods = enabledTypes,
+            paymentEntries = enabledEntries,
             posBanks,
-            estimatedMinutesMin = 10,
-            estimatedMinutesMax = 30
+            defaultPrepMinutes = prepMinutes,
+            estimatedMinutesMin = minEst,
+            estimatedMinutesMax = maxEst
         });
     }
 
-    private async Task<List<string>> GetPosBanksAsync()
+    private (List<string> EnabledTypes, List<CheckoutPaymentEntryView> EnabledEntries)
+        ReadEnabledPayments(RestaurantSettings? settings)
     {
-        var settings = await db.Settings
-            .AsNoTracking()
-            .OrderByDescending(s => s.Id)
-            .FirstOrDefaultAsync();
+        var raw = settings?.PaymentMethodsJson;
+        if (string.IsNullOrWhiteSpace(raw))
+            return ([], []);
 
-        var rawCsv = settings?.PosBanksCsv ?? string.Empty;
+        List<StoredPaymentEntry>? list = null;
+        var trimmed = raw.TrimStart();
+
+        if (trimmed.StartsWith("["))
+        {
+            try
+            {
+                list = JsonSerializer.Deserialize<List<StoredPaymentEntry>>(raw, JsonOpts);
+            }
+            catch (JsonException)
+            {
+                return ([], []);
+            }
+        }
+        else
+        {
+            try
+            {
+                var plain = _entryProtector.Unprotect(raw);
+                list = JsonSerializer.Deserialize<List<StoredPaymentEntry>>(plain, JsonOpts);
+            }
+            catch (CryptographicException)
+            {
+                return ([], []);
+            }
+        }
+
+        if (list is null || list.Count == 0)
+            return ([], []);
+
+        var active = list
+            .Where(x => x.Enabled && !string.IsNullOrWhiteSpace(x.Type))
+            .Select(x => new CheckoutPaymentEntryView(
+                Id: x.Id,
+                Type: x.Type.Trim(),
+                Label: string.IsNullOrWhiteSpace(x.Label) ? x.Type.Trim() : x.Label.Trim(),
+                Mode: string.IsNullOrWhiteSpace(x.Mode) ? "Merchant" : x.Mode.Trim(),
+                AccountInfo: string.IsNullOrWhiteSpace(x.AccountInfo)
+                    ? null
+                    : MaskAccount(x.AccountInfo)
+            ))
+            .ToList();
+
+        var types = active
+            .Select(x => PaymentMethods.Normalize(x.Type) ?? x.Type)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        return (types, active);
+    }
+
+    private static string MaskAccount(string value)
+    {
+        var trimmed = value.Trim();
+        if (trimmed.Contains('•')) return trimmed;
+        if (trimmed.Length <= 4) return "••••";
+        return $"{trimmed[..3]}••••{trimmed[^2..]}";
+    }
+
+    private static List<string> ParsePosBanksCsv(string? rawCsv)
+    {
+        if (string.IsNullOrWhiteSpace(rawCsv))
+            return [];
 
         return rawCsv
             .Split([',', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries)
@@ -135,30 +245,43 @@ public class CheckoutController(AppDbContext db, IConfiguration config, IWebHost
         if (!Regex.IsMatch(phone, @"^\+?\d{10,15}$"))
             return Bad("Please enter a valid phone number.");
 
+        var settings = await GetSettingsAsync();
+        var (taxPercent, servicePercent, prepMinutes) = ReadBilling(settings);
+        var (enabledTypes, _) = ReadEnabledPayments(settings);
+
+        if (enabledTypes.Count == 0)
+            return Bad("No payment methods are currently enabled.");
+
+        var posBanks = ParsePosBanksCsv(settings?.PosBanksCsv);
         var isPosInput = IsPosPayment(input.PaymentMethod);
         string? method;
 
         if (isPosInput)
         {
+            if (!enabledTypes.Contains("PosCard", StringComparer.OrdinalIgnoreCase))
+                return Bad("POS Machine payment is currently disabled.");
+
             var bank = (input.PosBank ?? "").Trim();
-            if (bank.Length == 0)
+            if (posBanks.Count > 0 && bank.Length == 0)
                 return Bad("Please select your bank for POS machine payment.");
+
             if (bank.Length > 40)
                 bank = bank[..40];
 
-            method = $"POS ({bank})";
+            method = bank.Length > 0 ? $"POS ({bank})" : "POS Machine";
         }
         else
         {
             method = PaymentMethods.Normalize(input.PaymentMethod);
             if (method is null)
                 return Bad("Please choose a payment method.");
+            if (!enabledTypes.Contains(method, StringComparer.OrdinalIgnoreCase))
+                return Bad($"{method} is currently disabled.");
         }
 
         if (input.Items is null || input.Items.Count == 0 || input.Items.Count > 50)
             return Bad("Your order is empty.");
 
-        // Prices are always calculated here from the database, never taken from the phone
         var ids = input.Items.Select(i => i.FoodItemId).Distinct().ToList();
         var foods = await db.FoodItems
             .Include(f => f.OptionGroups).ThenInclude(g => g.Values)
@@ -211,8 +334,8 @@ public class CheckoutController(AppDbContext db, IConfiguration config, IWebHost
         }
 
         var taxable = subtotal - discount;
-        var service = Round(taxable * ServicePercent / 100m);
-        var tax = Round(taxable * TaxPercent / 100m);
+        var service = Round(taxable * servicePercent / 100m);
+        var tax = Round(taxable * taxPercent / 100m);
         var total = Round(taxable + service + tax);
 
         string orderNumber;
@@ -221,8 +344,6 @@ public class CheckoutController(AppDbContext db, IConfiguration config, IWebHost
             orderNumber = $"MR-{DateTime.UtcNow:yyMMdd}-{Random.Shared.Next(1000, 10000)}";
         } while (await db.CustomerOrders.AnyAsync(o => o.OrderNumber == orderNumber));
 
-        // Cash & POS at table: order goes straight to the kitchen, staff collects at the table.
-        // Online methods: order waits for payment confirmation.
         var isPayAtTable = method == PaymentMethods.Cash || IsPosPayment(method);
 
         var order = new CustomerOrder
@@ -239,6 +360,7 @@ public class CheckoutController(AppDbContext db, IConfiguration config, IWebHost
             ServiceChargeAmount = service,
             TaxAmount = tax,
             Total = total,
+            EstimatedPrepMinutes = prepMinutes,
             CouponCode = coupon?.Code,
             CreatedAt = DateTime.UtcNow,
             Items = lines
@@ -265,8 +387,6 @@ public class CheckoutController(AppDbContext db, IConfiguration config, IWebHost
     }
 
     // ---------- GET /api/tables/{tableNumber}/status ----------
-    // ---------- GET /api/tables/{tableNumber}/status ----------
-    
     [HttpGet("api/tables/{tableNumber:int}/status")]
     public async Task<IActionResult> GetTableStatus(int tableNumber)
     {
@@ -295,7 +415,6 @@ public class CheckoutController(AppDbContext db, IConfiguration config, IWebHost
 
         var isBooked = activeCustomerOrder is not null || hasActivePosOrder;
 
-        // Self-heal stale Occupied flag when no active order remains
         var table = await db.Tables.FirstOrDefaultAsync(t => t.TableNumber == tableNumber);
         if (table is not null)
         {
@@ -381,7 +500,6 @@ public class CheckoutController(AppDbContext db, IConfiguration config, IWebHost
         if (!track) query = query.AsNoTracking();
 
         var order = await query.FirstOrDefaultAsync(o => o.OrderNumber == orderNumber);
-        // Phone acts as the lookup key so another customer cannot read this order
         return order is not null && order.CustomerPhone == CleanPhone(phone) ? order : null;
     }
 

@@ -474,6 +474,9 @@ namespace MyRestaurant.Api.Migrations
                     b.Property<int>("DefaultPrepMinutes")
                         .HasColumnType("integer");
 
+                    b.Property<string>("PaymentMethodsJson")
+                        .HasColumnType("text");
+
                     b.Property<string>("PosBanksCsv")
                         .IsRequired()
                         .HasColumnType("text");
@@ -489,6 +492,12 @@ namespace MyRestaurant.Api.Migrations
 
                     b.Property<decimal>("TaxPercent")
                         .HasColumnType("numeric");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("WebhookSecretEncrypted")
+                        .HasColumnType("text");
 
                     b.HasKey("Id");
 

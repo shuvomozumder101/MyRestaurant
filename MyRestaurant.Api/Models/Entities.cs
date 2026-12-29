@@ -158,11 +158,14 @@ public class Coupon
 
 public class RestaurantSettings
 {
-    public int Id { get; set; } = 1;
+    public int Id { get; set; }
     public bool TaxEnabled { get; set; } = true;
     public decimal TaxPercent { get; set; } = 5m;
-    public bool ServiceChargeEnabled { get; set; } = true;
+    public bool ServiceChargeEnabled { get; set; } = false;
     public decimal ServiceChargePercent { get; set; } = 5m;
-    public int DefaultPrepMinutes { get; set; } = 20;    
+    public int DefaultPrepMinutes { get; set; } = 20;
     public string PosBanksCsv { get; set; } = "";
+    public string? PaymentMethodsJson { get; set; }
+    public string? WebhookSecretEncrypted { get; set; }
+    public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;
 }
