@@ -435,9 +435,10 @@ function ItemImage({
   return (
     // eslint-disable-next-line @next/next/no-img-element
     <img
+      key={resolved}
       src={resolved}
       alt={alt}
-      loading="lazy"
+      decoding="async"
       className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
       onError={() => setFailedSrc(resolved)}
     />
@@ -524,14 +525,15 @@ function SoftGlassItemCard({
           position: relative;
           height: 228px;
           transform-style: preserve-3d;
+          transform-origin: center center;
           transition: transform 460ms cubic-bezier(0.22, 1, 0.36, 1);
           will-change: transform;
         }
         .cm-flip-inner.is-flipped {
-          transform: rotateY(180deg) scale(0.98);
+          transform: rotateY(-180deg) scale(0.98);
         }
         .cm-flip-face {
-          position: inset 0;
+          position: absolute;
           inset: 0;
           height: 100%;
           width: 100%;
@@ -539,7 +541,7 @@ function SoftGlassItemCard({
           -webkit-backface-visibility: hidden;
         }
         .cm-flip-back {
-          transform: rotateY(180deg);
+          transform: rotateY(-180deg);
         }
       `}</style>
 
