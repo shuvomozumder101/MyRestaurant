@@ -15,7 +15,14 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { formatBDT, getFoodItems, type FoodItem } from "@/lib/api";
 import { resolveImageUrl } from "@/lib/media";
-import { cartKey as makeCartKey, type CartLine } from "@/lib/cart";
+import {
+  CART_UPDATED_EVENT,
+  cartKey as makeCartKey,
+  clearCart,
+  readCart,
+  writeCart,
+  type CartLine,
+} from "@/lib/cart";
 import {
   clearActiveTableOrder,
   getActiveTableOrder,
@@ -478,97 +485,217 @@ function SoftGlassItemCard({
 }) {
   const start = startPrice(item);
   const [tilt, setTilt] = useState({ rx: 0, ry: 0 });
+  const [flipping, setFlipping] = useState(false);
+  const flipTimerRef = useRef<number | null>(null);
+  const bgUrl = item.available ? resolveImageUrl(item.image) : "";
 
-  function handleMove(e: MouseEvent<HTMLDivElement>) {
-    if (!item.available) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const px = (e.clientX - rect.left) / rect.width - 0.5;
-    const py = (e.clientY - rect.top) / rect.height - 0.5;
-    setTilt({ rx: -py * 4, ry: px * 5 });
-  }
+  useEffect(() => {
+    return () => {
+      if (flipTimerRef.current) window.clearTimeout(flipTimerRef.current);
+    };
+  }, []);
 
-  function handleLeave() {
+  function handleAddClick() {
+    if (!item.available || flipping) return;
+    const groups = item.optionGroups || [];
+
+    if (groups.length === 0) {
+      onOpen(item);
+      return;
+    }
+
     setTilt({ rx: 0, ry: 0 });
+    setFlipping(true);
+    flipTimerRef.current = window.setTimeout(() => {
+      onOpen(item);
+      setFlipping(false);
+    }, 460);
   }
+
+  const groupNames = (item.optionGroups || []).map((g) => g.name);
 
   return (
-    <div className="cm-3d-wrap w-full shrink-0 sm:w-[270px] sm:snap-start lg:w-[300px]">
-      <article
-        onMouseMove={handleMove}
-        onMouseLeave={handleLeave}
-        style={{
-          transform: `rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg) translateZ(0)`,
+    <div className="cm-flip-scene w-full shrink-0 sm:w-[310px] sm:snap-start lg:w-[330px]">
+      <style>{`
+        .cm-flip-scene {
+          perspective: 1200px;
+        }
+        .cm-flip-inner {
+          position: relative;
+          height: 228px;
+          transform-style: preserve-3d;
+          transition: transform 460ms cubic-bezier(0.22, 1, 0.36, 1);
+          will-change: transform;
+        }
+        .cm-flip-inner.is-flipped {
+          transform: rotateY(180deg) scale(0.98);
+        }
+        .cm-flip-face {
+          position: inset 0;
+          inset: 0;
+          height: 100%;
+          width: 100%;
+          backface-visibility: hidden;
+          -webkit-backface-visibility: hidden;
+        }
+        .cm-flip-back {
+          transform: rotateY(180deg);
+        }
+      `}</style>
+
+      <div
+        onMouseMove={(e) => {
+          if (!item.available || flipping) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          const px = (e.clientX - rect.left) / rect.width - 0.5;
+          const py = (e.clientY - rect.top) / rect.height - 0.5;
+          setTilt({ rx: -py * 4, ry: px * 5 });
         }}
-        className={`cm-3d-card dash-kpi-card group flex min-h-[136px] flex-col justify-between rounded-[24px] p-4 transition-[transform,box-shadow] duration-200 md:p-5 ${
-          item.available ? "hover:-translate-y-0.5" : "fi-soldout opacity-65"
-        }`}
+        onMouseLeave={() => setTilt({ rx: 0, ry: 0 })}
+        style={
+          flipping
+            ? undefined
+            : {
+                transform: `rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg) translateZ(0)`,
+              }
+        }
+        className={`cm-flip-inner ${flipping ? "is-flipped" : ""}`}
       >
-        <div className="flex items-start justify-between gap-3.5">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <h3 className="whitespace-nowrap text-[15px] font-extrabold leading-tight text-slate-900">
-                {item.name}
-              </h3>
-              {inCart > 0 && (
-                <span className="cm-pop-in shrink-0 rounded-full bg-orange-100 px-2 py-0.5 text-[10px] font-extrabold text-[#c2410c]">
-                  {inCart} in order
-                </span>
+        {/* Front Face */}
+        <article
+          className={`cm-flip-face dash-kpi-card group relative flex flex-col justify-between overflow-hidden rounded-[24px] p-4 md:p-5 ${
+            item.available ? "hover:-translate-y-0.5" : "fi-soldout opacity-65"
+          }`}
+        >
+          {bgUrl && (
+            <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={bgUrl}
+                alt=""
+                aria-hidden="true"
+                loading="lazy"
+                className="h-full w-full scale-125 object-cover opacity-45 blur-lg saturate-150"
+              />
+              <div
+                className="absolute inset-0"
+                style={{
+                  background:
+                    "linear-gradient(180deg, rgba(255,249,240,0.52) 0%, rgba(255,255,255,0.42) 55%, rgba(248,236,220,0.82) 100%)",
+                }}
+              />
+            </div>
+          )}
+
+          <div className="relative z-10 flex items-start justify-between gap-2.5">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-start justify-between gap-1.5">
+                <h3 className="line-clamp-2 text-[14.5px] font-extrabold leading-snug text-slate-900">
+                  {item.name}
+                </h3>
+                {inCart > 0 && (
+                  <span className="cm-pop-in shrink-0 rounded-full bg-orange-100 px-2 py-0.5 text-[10px] font-extrabold text-[#c2410c]">
+                    {inCart} in order
+                  </span>
+                )}
+              </div>
+              {item.description && (
+                <p className="mt-1.5 line-clamp-3 text-xs font-bold leading-relaxed text-slate-800/90">
+                  {item.description}
+                </p>
               )}
             </div>
-            {item.description && (
-              <p className="mt-2 line-clamp-5 text-xs leading-relaxed font-bold">
-                {item.description}
+
+            <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-2xl border border-white/85 bg-[#fde8cf]/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_8px_18px_-10px_rgba(15,23,42,0.28)]">
+              <ItemImage
+                src={item.image}
+                alt={item.name}
+                fallback={item.isVeg ? "🥗" : "🍽️"}
+              />
+              <span
+                className={`fi-veg ${item.isVeg ? "fi-veg-yes" : "fi-veg-no"}`}
+                title={item.isVeg ? "Vegetarian" : "Non-vegetarian"}
+              />
+              {!item.available && <span className="fi-ribbon">Sold out</span>}
+            </div>
+          </div>
+
+          <div className="relative z-10 mt-3 flex items-end justify-between gap-3">
+            <div className="min-w-0 rounded-xl bg-white/65 px-2.5 py-1.5 backdrop-blur-sm">
+              {start.hasOffer && (
+                <div className="mb-0.5 flex items-center gap-1.5">
+                  <span className="text-xs font-semibold text-slate-500 line-through tabular-nums">
+                    {formatBDT(start.originalPrice)}
+                  </span>
+                  <span className="rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-extrabold text-rose-600">
+                    -{start.percentOff}% OFF
+                  </span>
+                </div>
+              )}
+              <p className="text-lg font-black leading-none text-slate-900 tabular-nums">
+                {start.varies ? (
+                  <span className="mr-1.5 text-xs font-bold">From</span>
+                ) : null}
+                {formatBDT(start.price)}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              disabled={!item.available || flipping}
+              onClick={handleAddClick}
+              className="w-auto shrink-0 rounded-xl bg-[#ea580c] px-4 py-2.5 text-xs font-extrabold text-white shadow-[0_6px_14px_-6px_rgba(234,88,12,0.72)] transition hover:bg-orange-700 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {item.available ? "+ Add" : "Sold out"}
+            </button>
+          </div>
+        </article>
+
+        {/* Back Face (shown during flip) */}
+        <article className="cm-flip-face cm-flip-back dash-kpi-card relative flex flex-col justify-between overflow-hidden rounded-[24px] p-4 md:p-5">
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="rounded-full bg-orange-100 px-2.5 py-0.5 text-[10px] font-extrabold text-[#c2410c]">
+                Customizing
+              </span>
+              <span className="text-xs font-black text-slate-900 tabular-nums">
+                {formatBDT(start.price)}
+              </span>
+            </div>
+
+            <h3 className="line-clamp-1 text-sm font-extrabold text-slate-900">
+              {item.name}
+            </h3>
+
+            {groupNames.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {groupNames.map((name) => (
+                  <span
+                    key={name}
+                    className="rounded-full border border-white/85 bg-white/80 px-2.5 py-0.5 text-[10px] font-bold text-slate-700"
+                  >
+                    {name}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs font-semibold text-slate-600">
+                Ready to add directly to your order.
               </p>
             )}
           </div>
 
-          <div className="relative mt-7 h-30 w-30 shrink-0 overflow-hidden rounded-2xl border border-white/85 bg-[#fde8cf]/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_8px_18px_-10px_rgba(15,23,42,0.28)]">
-            <ItemImage
-              src={item.image}
-              alt={item.name}
-              fallback={item.isVeg ? "🥗" : "🍽️"}
-            />
-            <span
-              className={`fi-veg ${item.isVeg ? "fi-veg-yes" : "fi-veg-no"}`}
-              title={item.isVeg ? "Vegetarian" : "Non-vegetarian"}
-            />
-            {!item.available && <span className="fi-ribbon">Sold out</span>}
+          <div className="flex items-center justify-between border-t border-white/70 pt-2.5 text-[11px] font-bold text-slate-700">
+            <span>{item.isVeg ? "Vegetarian" : "Non-vegetarian"}</span>
+            <span className="text-[#c2410c]">Opening options…</span>
           </div>
-        </div>
-
-        <div className="mt-4 flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            {start.hasOffer && (
-              <div className="mb-1 flex items-center gap-1.5">
-                <span className="text-xs font-semibold text-slate-400 line-through tabular-nums">
-                  {formatBDT(start.originalPrice)}
-                </span>
-                <span className="rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-extrabold text-rose-600">
-                  -{start.percentOff}% OFF
-                </span>
-              </div>
-            )}
-            <p className="text-lg font-black leading-none text-slate-900 tabular-nums">
-              {start.varies ? (
-                <span className="mr-1.5 text-xs font-bold">From</span>
-              ) : null}
-              {formatBDT(start.price)}
-            </p>
-          </div>
-
-          <button
-            type="button"
-            disabled={!item.available}
-            onClick={() => onOpen(item)}
-            className="rounded-xl bg-[#ea580c] px-4 py-2 text-xs font-extrabold text-white shadow-[0_6px_14px_-6px_rgba(234,88,12,0.72)] transition hover:bg-orange-700 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {item.available ? "+ Add" : "Sold out"}
-          </button>
-        </div>
-      </article>
+        </article>
+      </div>
     </div>
   );
 }
+
+
 
 function CategoryScrollSection({
   section,
@@ -580,6 +707,82 @@ function CategoryScrollSection({
   onOpen: (item: FoodItem) => void;
 }) {
   const trackRef = useRef<HTMLDivElement>(null);
+  const rafRef = useRef<number | null>(null);
+  const [scrollProgress, setScrollProgress] = useState(0);
+  const [canScroll, setCanScroll] = useState(false);
+  const [thumbWidthPct, setThumbWidthPct] = useState(28);
+
+  const update3DTrack = useCallback(() => {
+    const el = trackRef.current;
+    if (!el) return;
+
+    const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
+    const scrollable = maxScroll > 4;
+    setCanScroll(scrollable);
+    setScrollProgress(maxScroll > 0 ? el.scrollLeft / maxScroll : 0);
+
+    if (el.scrollWidth > 0) {
+      const ratio = (el.clientWidth / el.scrollWidth) * 100;
+      setThumbWidthPct(Math.max(18, Math.min(85, Math.round(ratio))));
+    }
+
+    const cards = Array.from(el.querySelectorAll<HTMLElement>("[data-3d-item]"));
+
+    // Mobile: reset 3D transforms so vertical stack stays clean
+    if (window.innerWidth < 640) {
+      cards.forEach((card) => {
+        card.style.transform = "";
+        card.style.opacity = "";
+      });
+      return;
+    }
+
+    const center = el.scrollLeft + el.clientWidth / 2;
+
+    cards.forEach((card) => {
+      const cardCenter = card.offsetLeft + card.offsetWidth / 2;
+      const norm = Math.max(
+        -1,
+        Math.min(1, (cardCenter - center) / Math.max(240, el.clientWidth * 0.45))
+      );
+      const abs = Math.abs(norm);
+
+      const rotateY = -norm * 14;
+      const scale = 1 - abs * 0.065;
+      const translateZ = -abs * 48;
+      const opacity = 1 - abs * 0.16;
+
+      card.style.transform = `perspective(1200px) translate3d(0, 0, ${translateZ.toFixed(1)}px) rotateY(${rotateY.toFixed(2)}deg) scale(${scale.toFixed(3)})`;
+      card.style.opacity = opacity.toFixed(3);
+    });
+  }, []);
+
+  useEffect(() => {
+    update3DTrack();
+    const el = trackRef.current;
+    const onResize = () => update3DTrack();
+    window.addEventListener("resize", onResize);
+
+    let observer: ResizeObserver | null = null;
+    if (el && typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(() => update3DTrack());
+      observer.observe(el);
+    }
+
+    return () => {
+      window.removeEventListener("resize", onResize);
+      observer?.disconnect();
+      if (rafRef.current) window.cancelAnimationFrame(rafRef.current);
+    };
+  }, [update3DTrack, section.items.length]);
+
+  function handleTrackScroll() {
+    if (rafRef.current) return;
+    rafRef.current = window.requestAnimationFrame(() => {
+      rafRef.current = null;
+      update3DTrack();
+    });
+  }
 
   function scrollByCards(dir: -1 | 1) {
     const el = trackRef.current;
@@ -588,8 +791,75 @@ function CategoryScrollSection({
     el.scrollBy({ left: dir * step, behavior: "smooth" });
   }
 
+  function handleRailClick(e: MouseEvent<HTMLDivElement>) {
+    const el = trackRef.current;
+    if (!el) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
+    el.scrollTo({ left: ratio * maxScroll, behavior: "smooth" });
+  }
+
+  // Convert rail progress into exact thumb travel percentage inside the track
+  const thumbTravelMultiplier = thumbWidthPct > 0 ? 100 / thumbWidthPct - 1 : 0;
+  const thumbTranslatePct = scrollProgress * thumbTravelMultiplier * 100;
+
   return (
     <section className="dash-shell scroll-mt-44 space-y-3.5 rounded-[24px] p-4 md:p-5">
+      <style>{`
+        .cm-3d-stage {
+          transform-style: preserve-3d;
+          overflow-y: hidden;
+          scrollbar-width: none;
+          -ms-overflow-style: none;
+          mask-image: linear-gradient(
+            90deg,
+            transparent 0%,
+            #000 3%,
+            #000 97%,
+            transparent 100%
+          );
+          -webkit-mask-image: linear-gradient(
+            90deg,
+            transparent 0%,
+            #000 3%,
+            #000 97%,
+            transparent 100%
+          );
+        }
+        .cm-3d-stage::-webkit-scrollbar {
+          display: none;
+        }
+        @media (max-width: 639px) {
+          .cm-3d-stage {
+            mask-image: none;
+            -webkit-mask-image: none;
+          }
+        }
+        .cm-3d-scroll-item {
+          transform-style: preserve-3d;
+          transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+          will-change: transform, opacity;
+        }
+        .cm-3d-rail {
+          height: 10px;
+          border-radius: 9999px;
+          background: linear-gradient(180deg, rgba(15, 23, 42, 0.08), rgba(255, 255, 255, 0.72));
+          box-shadow: inset 0 2px 4px rgba(15, 23, 42, 0.14), 0 1px 0 rgba(255, 255, 255, 0.9);
+          padding: 2px;
+          cursor: pointer;
+        }
+        .cm-3d-thumb {
+          height: 100%;
+          border-radius: 9999px;
+          background: linear-gradient(135deg, #f59e0b, #ea580c);
+          box-shadow:
+            0 3px 10px -2px rgba(234, 88, 12, 0.65),
+            inset 0 1px 0 rgba(255, 255, 255, 0.75);
+          transition: width 150ms ease, transform 120ms ease;
+        }
+      `}</style>
+
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <h2 className="text-base font-extrabold tracking-tight text-slate-900">
@@ -606,7 +876,7 @@ function CategoryScrollSection({
               type="button"
               onClick={() => scrollByCards(-1)}
               aria-label={`Scroll ${section.name} left`}
-              className="flex h-8 w-8 items-center justify-center rounded-full border border-white/85 bg-white/80 text-xs font-extrabold text-slate-700 shadow-xs transition hover:bg-white active:scale-95"
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-white/85 bg-white/80 text-xs font-extrabold text-slate-700 shadow-[0_6px_14px_-6px_rgba(15,23,42,0.28),inset_0_1px_0_rgba(255,255,255,0.95)] transition hover:-translate-y-0.5 hover:bg-white active:scale-95"
             >
               ←
             </button>
@@ -614,7 +884,7 @@ function CategoryScrollSection({
               type="button"
               onClick={() => scrollByCards(1)}
               aria-label={`Scroll ${section.name} right`}
-              className="flex h-8 w-8 items-center justify-center rounded-full border border-white/85 bg-white/80 text-xs font-extrabold text-slate-700 shadow-xs transition hover:bg-white active:scale-95"
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-white/85 bg-white/80 text-xs font-extrabold text-slate-700 shadow-[0_6px_14px_-6px_rgba(15,23,42,0.28),inset_0_1px_0_rgba(255,255,255,0.95)] transition hover:-translate-y-0.5 hover:bg-white active:scale-95"
             >
               →
             </button>
@@ -625,31 +895,54 @@ function CategoryScrollSection({
       <div className="relative">
         <div
           ref={trackRef}
-          className="cm-hscroll flex flex-col gap-3.5 sm:flex-row sm:overflow-x-auto sm:scroll-smooth sm:snap-x sm:snap-mandatory sm:pb-2"
+          onScroll={handleTrackScroll}
+          className="cm-hscroll cm-3d-stage flex flex-col gap-3.5 sm:flex-row sm:overflow-x-auto sm:scroll-smooth sm:snap-x sm:snap-mandatory sm:px-3 sm:py-2"
         >
           {section.items.map((item) => {
             const inCart = cart
               .filter((l) => l.itemId === item.id)
               .reduce((n, l) => n + l.qty, 0);
             return (
-              <SoftGlassItemCard
+              <div
                 key={item.id}
-                item={item}
-                inCart={inCart}
-                onOpen={onOpen}
-              />
+                data-3d-item
+                className="cm-3d-scroll-item shrink-0 sm:snap-center"
+              >
+                <SoftGlassItemCard item={item} inCart={inCart} onOpen={onOpen} />
+              </div>
             );
           })}
         </div>
       </div>
+
+      {canScroll && (
+        <div
+          onClick={handleRailClick}
+          role="scrollbar"
+          aria-label={`${section.name} horizontal scroll`}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(scrollProgress * 100)}
+          className="cm-3d-rail relative hidden overflow-hidden sm:block"
+        >
+          <div
+            className="cm-3d-thumb"
+            style={{
+              width: `${thumbWidthPct}%`,
+              transform: `translateX(${thumbTranslatePct.toFixed(1)}%)`,
+            }}
+          />
+        </div>
+      )}
     </section>
   );
 }
 
+
 function MenuContent() {
   const searchParams = useSearchParams();
   const table = Number(searchParams.get("table") || 0);
-  const cartKey = makeCartKey(table);
+  const storageKey = makeCartKey(table);
 
   const [items, setItems] = useState<FoodItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -695,42 +988,50 @@ function MenuContent() {
     void load();
   }, [load]);
 
-  const syncLiveOrder = useCallback(async () => {
-    if (table <= 0) {
-      setTableStatus(null);
-      setActiveOrderDetail(null);
-      return;
-    }
-
-    try {
-      const status = await getTableStatus(table);
-      setTableStatus(status);
-
-      const orderNumber =
-        status.activeOrder?.orderNumber || getActiveTableOrder(table) || "";
-      if (
-        !status.activeOrder ||
-        status.activeOrder.status === "Completed" ||
-        status.activeOrder.status === "Cancelled"
-      ) {
-        clearActiveTableOrder(table);
-        setActiveOrderDetail(null);
-        return;
-      }
-
-      const phone = getOrderPhone(orderNumber) || readCustomer()?.phone || "";
-      if (orderNumber && phone) {
-        try {
-          const detail = await getOrder(orderNumber, phone);
-          setActiveOrderDetail(detail);
-        } catch {
-          // Keep status banner even if phone lookup isn't available
-        }
-      }
-    } catch {
-      // Ignore transient polling errors
-    }
+  const clearCartForTable = useCallback(() => {
+    clearCart(table);
+    setCart([]);
   }, [table]);
+
+  const syncLiveOrder = useCallback(async () => {
+  if (table <= 0) {
+    setTableStatus(null);
+    setActiveOrderDetail(null);
+    return;
+  }
+
+  try {
+    const status = await getTableStatus(table);
+    setTableStatus(status);
+
+    const active = status.activeOrder;
+    const orderNumber = active?.orderNumber || getActiveTableOrder(table) || "";
+    const currentStatus = active?.status || "";
+
+    if (
+      !active ||
+      currentStatus === "Completed" ||
+      currentStatus === "Cancelled"
+    ) {
+      clearActiveTableOrder(table);
+      setActiveOrderDetail(null);
+      return; 
+    }
+
+    const phone = getOrderPhone(orderNumber) || readCustomer()?.phone || "";
+    if (orderNumber && phone) {
+      try {
+        const detail = await getOrder(orderNumber, phone);
+        setActiveOrderDetail(detail);
+      } catch {
+        // Keep status banner even if phone lookup isn't available
+      }
+    }
+  } catch {
+    // Ignore transient polling errors
+  }
+}, [table]);
+
 
   useEffect(() => {
     void syncLiveOrder();
@@ -741,24 +1042,32 @@ function MenuContent() {
     return () => window.clearInterval(timer);
   }, [table, syncLiveOrder]);
 
+  // Hydrate & sync cart across tabs / checkout navigation
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem(cartKey);
-      setCart(saved ? (JSON.parse(saved) as CartLine[]) : []);
-    } catch {
-      setCart([]);
-    }
+    const syncCart = () => setCart(readCart(table));
+    syncCart();
     setCartLoaded(true);
-  }, [cartKey]);
 
-  useEffect(() => {
-    if (!cartLoaded) return;
-    try {
-      localStorage.setItem(cartKey, JSON.stringify(cart));
-    } catch {
-      /* storage can be full or blocked */
-    }
-  }, [cart, cartKey, cartLoaded]);
+    const onCustom = (e: Event) => {
+      const detailTable = (e as CustomEvent<{ table?: number }>).detail?.table;
+      if (detailTable === undefined || detailTable === table) syncCart();
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (!e.key || e.key === storageKey) syncCart();
+    };
+
+    window.addEventListener(CART_UPDATED_EVENT, onCustom);
+    window.addEventListener("focus", syncCart);
+    window.addEventListener("pageshow", syncCart);
+    window.addEventListener("storage", onStorage);
+
+    return () => {
+      window.removeEventListener(CART_UPDATED_EVENT, onCustom);
+      window.removeEventListener("focus", syncCart);
+      window.removeEventListener("pageshow", syncCart);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, [table, storageKey]);
 
   useEffect(() => {
     if (!flash) return;
@@ -821,6 +1130,12 @@ function MenuContent() {
     window.setTimeout(() => setCartBump(false), 300);
   }
 
+  function commitCart(next: CartLine[]) {
+    setCart(next);
+    if (cartLoaded) writeCart(table, next);
+    triggerCartBump();
+  }
+
   function appendLineToCart(
     prev: CartLine[],
     item: FoodItem,
@@ -867,9 +1182,8 @@ function MenuContent() {
     amount: number,
     text: string
   ) {
-    setCart((prev) => appendLineToCart(prev, item, sel, amount, text));
+    commitCart(appendLineToCart(cart, item, sel, amount, text));
     setFlash(`${amount}x ${item.name} added to your order`);
-    triggerCartBump();
   }
 
   function addSplitUnitsToCart(
@@ -877,24 +1191,20 @@ function MenuContent() {
     units: Selections[],
     text: string
   ) {
-    setCart((prev) => {
-      let next = prev;
-      units.forEach((sel) => {
-        next = appendLineToCart(next, item, sel, 1, text);
-      });
-      return next;
+    let next = cart;
+    units.forEach((sel) => {
+      next = appendLineToCart(next, item, sel, 1, text);
     });
+    commitCart(next);
     setFlash(`${units.length} ${item.name} added separately by size`);
-    triggerCartBump();
   }
 
   function changeQty(key: string, next: number) {
-    setCart((prev) =>
+    const updated =
       next <= 0
-        ? prev.filter((l) => l.key !== key)
-        : prev.map((l) => (l.key === key ? { ...l, qty: next } : l))
-    );
-    triggerCartBump();
+        ? cart.filter((l) => l.key !== key)
+        : cart.map((l) => (l.key === key ? { ...l, qty: next } : l));
+    commitCart(updated);
   }
 
   function buildInitialSelections(item: FoodItem): Selections {
@@ -1589,34 +1899,49 @@ function MenuContent() {
           document.body
         )}
 
-      {/* Order / Cart Modal */}
+      {/* Order / Cart Modal (True Liquid Glass) */}
       {cartOpen &&
         createPortal(
           <div className="fi-root">
             <div
-              className="fi-backdrop bg-slate-950/25 backdrop-blur-sm"
+              className="fi-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-950/25 p-4 backdrop-blur-md"
               onMouseDown={(e) => {
                 if (e.target === e.currentTarget) setCartOpen(false);
               }}
             >
               <div
-                className="dash-modal cm-pop-in relative flex flex-col overflow-hidden rounded-[26px]"
+                className="cm-pop-in relative flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-[30px] border border-white/65 text-slate-900 backdrop-blur-2xl"
+                style={{
+                  backgroundColor: "rgba(255, 255, 255, 0.34)",
+                  backgroundImage:
+                    "radial-gradient(circle at 18% 0%, rgba(255, 255, 255, 0.72), transparent 55%), linear-gradient(155deg, rgba(255, 247, 237, 0.38) 0%, rgba(255, 255, 255, 0.22) 55%, rgba(224, 242, 254, 0.34) 100%)",
+                  boxShadow:
+                    "0 30px 90px -22px rgba(15, 23, 42, 0.35), inset 0 1.5px 0 rgba(255, 255, 255, 0.92), inset 0 -1px 0 rgba(255, 255, 255, 0.35)",
+                }}
                 role="dialog"
                 aria-modal="true"
                 aria-label="Your order"
               >
-                <div className="flex items-center justify-between border-b border-white/75 bg-white/60 px-4 py-3 backdrop-blur-md">
+                {/* Header */}
+                <div
+                  className="relative z-10 flex items-center justify-between border-b border-white/50 px-5 py-3.5 backdrop-blur-md"
+                  style={{ backgroundColor: "rgba(255, 255, 255, 0.26)" }}
+                >
                   <div>
                     <h2 className="text-sm font-extrabold text-slate-900">
                       Your order {table > 0 ? `· Table ${table}` : ""}
                     </h2>
-                    <p className="text-[11px] font-bold">
+                    <p className="text-[11px] font-semibold text-slate-600">
                       {cartCount} item{cartCount === 1 ? "" : "s"}
                     </p>
                   </div>
                   <button
                     type="button"
-                    className="flex h-8 w-8 items-center justify-center rounded-full border border-white/85 bg-white/80 text-xs font-bold text-slate-700 hover:bg-white"
+                    className="flex h-8 w-8 items-center justify-center rounded-full border border-white/75 text-xs font-bold text-slate-700 transition hover:bg-white/75"
+                    style={{
+                      backgroundColor: "rgba(255, 255, 255, 0.45)",
+                      boxShadow: "inset 0 1px 0 rgba(255, 255, 255, 0.9)",
+                    }}
                     onClick={() => setCartOpen(false)}
                     aria-label="Close"
                   >
@@ -1624,51 +1949,63 @@ function MenuContent() {
                   </button>
                 </div>
 
-                <div className="flex-1 space-y-2.5 overflow-y-auto p-4">
+                {/* Items */}
+                <div className="relative z-10 flex-1 space-y-2.5 overflow-y-auto p-4">
                   {cart.length === 0 ? (
-                    <p className="py-8 text-center text-xs font-bold">
+                    <p className="py-8 text-center text-xs font-semibold text-slate-600">
                       No items in your order yet.
                     </p>
                   ) : (
                     cart.map((line) => (
                       <div
                         key={line.key}
-                        className="flex items-center justify-between gap-3 rounded-2xl border border-white/85 bg-white/80 p-3"
+                        className="flex items-center justify-between gap-3 rounded-2xl border border-white/70 p-3.5 backdrop-blur-xl"
+                        style={{
+                          backgroundColor: "rgba(235, 219, 219, 0.69)",
+                          backgroundImage:
+                            "linear-gradient(145deg, rgba(243, 238, 238, 0.9) 0%, rgba(233, 215, 215, 0.9) 100%)",
+                          boxShadow:
+                            "0 12px 28px -14px rgba(15, 23, 42, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.9)",
+                        }}
                       >
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-xs font-extrabold text-slate-900">
                             {line.name}
                           </p>
                           {line.options.length > 0 && (
-                            <p className="mt-0.5 text-[14px] font-bold">
+                            <p className="mt-1 text-[11px] font-medium leading-relaxed text-slate-600">
                               {line.options
-                                .map(
-                                  (o) => `${o.group}: ${o.labels.join(", ")}`
-                                )
+                                .map((o) => `${o.group}: ${o.labels.join(", ")}`)
                                 .join(" · ")}
                             </p>
                           )}
                           {line.note && (
-                            <p className="mt-0.5 text-[10px] italic font-bold">
+                            <p className="mt-1 text-[11px] italic font-medium text-slate-600">
                               Note: {line.note}
                             </p>
                           )}
-                          <p className="mt-1 text-xs font-bold text-[#c2410c] tabular-nums">
+                          <p className="mt-1.5 text-xs font-extrabold text-[#c2410c] tabular-nums">
                             {formatBDT(line.qty * line.unitPrice)}
                           </p>
                         </div>
-                        <Stepper
-                          value={line.qty}
-                          onChange={(next) => changeQty(line.key, next)}
-                        />
+                        <div className="shrink-0">
+                          <Stepper
+                            value={line.qty}
+                            onChange={(next) => changeQty(line.key, next)}
+                          />
+                        </div>
                       </div>
                     ))
                   )}
                 </div>
 
-                <div className="flex items-center justify-between gap-3 border-t border-white/75 bg-white/70 px-4 py-3 backdrop-blur-md">
+                {/* Footer */}
+                <div
+                  className="relative z-10 flex items-center justify-between gap-3 border-t border-white/50 px-5 py-3.5 backdrop-blur-md"
+                  style={{ backgroundColor: "rgba(255, 255, 255, 0.26)" }}
+                >
                   <div>
-                    <p className="text-[11px] font-bold">Total</p>
+                    <p className="text-[11px] font-semibold text-slate-600">Total</p>
                     <p className="text-base font-black text-slate-900 tabular-nums">
                       {formatBDT(cartTotal)}
                     </p>
@@ -1677,8 +2014,12 @@ function MenuContent() {
                     {cart.length > 0 && (
                       <button
                         type="button"
-                        onClick={() => setCart([])}
-                        className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold hover:bg-slate-50"
+                        onClick={() => clearCartForTable()}
+                        className="rounded-xl border border-white/75 px-3.5 py-2 text-xs font-bold text-slate-700 transition hover:bg-white/75"
+                        style={{
+                          backgroundColor: "rgba(255, 255, 255, 0.45)",
+                          boxShadow: "inset 0 1px 0 rgba(255, 255, 255, 0.9)",
+                        }}
                       >
                         Clear
                       </button>
@@ -1686,10 +2027,8 @@ function MenuContent() {
                     <Link
                       href={checkoutHref}
                       onClick={() => setCartOpen(false)}
-                      className={`rounded-xl bg-[#ea580c] px-4 py-2 text-xs font-extrabold text-white shadow-[0_8px_18px_-6px_rgba(234,88,12,0.8)] transition hover:bg-orange-700 ${
-                        cart.length === 0
-                          ? "pointer-events-none opacity-50"
-                          : ""
+                      className={`rounded-xl bg-[#ea580c] px-4 py-2 text-xs font-extrabold text-white shadow-[0_10px_22px_-8px_rgba(234,88,12,0.85),inset_0_1px_0_rgba(255,255,255,0.35)] transition hover:bg-orange-700 ${
+                        cart.length === 0 ? "pointer-events-none opacity-50" : ""
                       }`}
                     >
                       Proceed to order

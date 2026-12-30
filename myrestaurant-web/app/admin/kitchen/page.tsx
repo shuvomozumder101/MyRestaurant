@@ -442,7 +442,7 @@ export default function KitchenDisplayPage() {
                       {order.items.map((item) => (
                         <li
                           key={item.id}
-                          className="rounded-xl border border-white/10 bg-white/10 p-2.5"
+                          className="rounded-xl border border-white/20 bg-white/50 p-2.5"
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span className="font-bold">
